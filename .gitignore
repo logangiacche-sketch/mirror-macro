@@ -1,0 +1,11 @@
+# settings hold private links, and must never be uploaded
+userdata*/
+error.log
+# the bundled Python is in the EXE of every release
+python/
+dist/
+.venv/
+__pycache__/
+*.pyc
+*.exe
+version.txt
