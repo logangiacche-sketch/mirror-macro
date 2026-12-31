@@ -77,7 +77,7 @@ Send them the link to the newest release on GitHub, or `Mirror-Macro.exe` from i
 
 **Glider only:** the Gummy Beacon and the Robo Party Cake can only be reached by cannon and glider. Without them Mirror says so once and skips these two.
 
-**Corrupted fields:** the chat is read every second. When Science Bear says a field is corrupted, Mirror stops what it is doing and goes there, except in the middle of planters, quests or memory match. It collects every ability token, because that is what makes duped ones, and searches all four parts of the field. The pink smiley in the buff bar decides how long it stays: once that has been gone for 15 seconds and no duped tokens show up any more, normal gathering goes on. If another field gets corrupted meanwhile, it finishes the first one and then goes there.
+**Corrupted fields:** the chat is read every second. When Science Bear says a field is corrupted, Mirror stops what it is doing and goes there, except in the middle of planters, quests or memory match. It collects every ability token, because that is what makes duped ones, and searches all four parts of the field. It stays for 5 minutes, counted from when it gets there. You can change that under Tools, Duped tokens. If you die there, it goes back for the time that is left. If another field gets corrupted meanwhile, it finishes the first one and then goes there.
 
 **Depth:** the AI sets the camera to an exact angle and works out from it where on the ground each token lies, near or far, in the middle or at the side. It takes the average of several looks, corrects its own position by things that lie still, and remembers for 4 seconds what the camera has turned away from.
 

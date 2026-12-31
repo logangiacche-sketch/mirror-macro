@@ -2485,31 +2485,37 @@ class Engine:
 
     # corrupted fields (Glitched Drive quest) ------------------------------------------------
     def farm_corrupt(self, field):
+        """Stay for as many minutes as you chose, counted from when it gets there. No look at the buff bar: that icon
+        is not read well on every screen, and then it left while the field was still corrupted."""
         c = self.cfg()
         slot = dict(c["gather"]["field_defaults"][field], mode="ai", backpack=100)
-        until = self.corrupt["until"]
-        before = self.store.state["dupes"]
-        came = icon = looked = None  # when it got there, when the icon was last seen, when it last looked for it
+        stay, asked, before = c["corrupt"]["stay"] * 60, self.corrupt.get("asked"), self.store.state["dupes"]
+        end, looked, died = None, 0.0, False
         self.corrupt_next = None
 
         def done():
-            nonlocal came, icon, looked
+            nonlocal end, looked, died
             now = self.now()
-            came = came or now
-            if looked is None or now - looked > 0.4:
-                looked = now
-                icon = now if self.s.corrupted(sure=0.55 if icon is None else 0.5) else icon
-            still = self.w.clock() - self.ai.duped_at < 12 and now - came > 12  # duped tokens only come while it lasts
-            if icon is None and now - came > 45 and not still:
-                return "The field is not corrupted"
-            if icon and now - icon > (15 if now < until else 6) and not still:  # one look can miss it, or something can cover it
-                return "The corruption ended"
-            if now > until and icon is None and not still:
-                return "The corruption ended"
+            if end is None:
+                end = now + stay
+                if self.corrupt:
+                    self.corrupt["until"] = end
+            if now >= end - 1:
+                return f"The {c['corrupt']['stay']} minutes are over"
             if self.corrupt and self.corrupt["field"] != field:  # you asked for another one
                 return f"{self.corrupt['field']} is corrupted now"
-            return "Goal reached" if self.store.state["dupes"] >= c["corrupt"]["goal"] else None
-        self.gather(slot, 30, "Collecting duped tokens", done, dupes=True)
+            if now - looked > 1:
+                looked = now
+                if self.at_hive_prompt():
+                    died = True
+                    return "Died and woke up at the hive"
+            return "Goal reached" if not asked and self.store.state["dupes"] >= c["corrupt"]["goal"] else None
+        for _ in range(4):
+            died = False
+            self.gather(slot, c["corrupt"]["stay"], "Collecting duped tokens", done, dupes=True)
+            if not died or end - self.now() < 40:  # no use in going back for less
+                break
+            self.say("info", f"Going back to {field}", f"{clock(end - self.now())} left")
         if self.corrupt and self.corrupt["field"] == field:
             self.corrupt, self.corrupt_next = self.corrupt_next, None
         got = self.store.state["dupes"] - before

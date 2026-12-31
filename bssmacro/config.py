@@ -68,7 +68,7 @@ def defaults():
         bosses={k: dict(enabled=False, loot=True, loot_seconds=60, minutes=v["minutes"], tokens=list(v.get("tokens", D.BOSS_FIRST)), amulet="keep", amulet_minutes=60) for k, v in D.BOSSES.items()},
         quests=dict(polar=quest("polar"), bucko=quest("bucko", gumdrops=False, buy_ant_pass=False, feed=False),
                     riley=quest("riley", gumdrops=False, buy_ant_pass=False, ant_challenge=False, feed=False)),
-        corrupt=dict(enabled=False, open_chat=True, goal=1024, notify=True, minutes=9, interrupt=True, fields={k: True for k in D.FIELDS}),
+        corrupt=dict(enabled=False, open_chat=True, goal=1024, notify=True, minutes=9, stay=5, interrupt=True, fields={k: True for k in D.FIELDS}),
         machines=dict(printer=dict(enabled=False, egg="Basic", left=5), stack=dict(enabled=False, tickets=100, every=15),
                       condenser=dict(enabled=False, keep=0, nectars={n: True for n in D.NECTARS})),
         tad=dict(enabled=False, role="main", code="", follow_start=False, alone="own"),  # two computers side by side
@@ -93,7 +93,7 @@ LIMITS = {
     r"general\.key_delay": (0, 200), r"general\.reset_delay": (100, 3000), r"general\.max_task_retries": (1, 10), r"general\.pad_retries": (0, 20), r"general\.monster_respawn": (0, 60),
     r"capture\.fps": (10, 30), r"capture\.freeze_seconds": (10, 300), r"reconnect\.max_attempts": (1, 50),
     r"reconnect\.delay": (0, 600), r".*\.length": (4, 120), r".*\.width": (4, 120), r".*\.reps": (1, 10),
-    r".*\.loot_seconds": (10, 180), r"machines\.printer\.left": (0, 999), r"machines\.stack\.tickets": (0, 100000), r"machines\.stack\.every": (15, 1440), r"machines\.condenser\.keep": (0, 12), r".*\.amulet_minutes": (1, 720), r"bugs\..*\.minutes": (1, 1440), r"corrupt\.minutes": (1, 60), r".*\.minutes": (1, 240),
+    r".*\.loot_seconds": (10, 180), r"machines\.printer\.left": (0, 999), r"machines\.stack\.tickets": (0, 100000), r"machines\.stack\.every": (15, 1440), r"machines\.condenser\.keep": (0, 12), r".*\.amulet_minutes": (1, 720), r"bugs\..*\.minutes": (1, 1440), r"corrupt\.minutes": (1, 60), r"corrupt\.stay": (1, 30), r".*\.minutes": (1, 240),
     r".*\.gather_minutes": (1, 240), r".*\.minute": (0, 240), r".*\.every": (1, 86400), r".*\.backpack": (5, 100),
     r".*\.distance": (0, 10), r".*\.camera_turns": (0, 7), r".*\.camera_pitch": (-4, 4), r".*\.zoom": (0, 10),
     r".*\.drift_every": (1, 50), r"gather\.inactive_honey_timeout": (5, 600), r"gather\.full_bag_timeout": (0, 300),
