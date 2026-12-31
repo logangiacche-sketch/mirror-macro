@@ -8,6 +8,7 @@ dist/update.zip is what they download, dist/update.json says which version it is
 import hashlib
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -45,13 +46,15 @@ def package(version):
 
 def opens():
     """Try the package as it will be installed. A version that does not load must never be sent out."""
-    python = R.ROOT / "python" / "python.exe"
+    # the installed one first: in a folder with a long path Windows can not load the libraries
+    places = Path(os.environ.get("LOCALAPPDATA", "")) / "Mirror Macro", R.ROOT
+    python = next((p for p in (x / "python" / "python.exe" for x in places) if p.exists()), sys.executable)
     with tempfile.TemporaryDirectory() as t:
         with zipfile.ZipFile(DIST / "update.zip") as z:
             z.extractall(t)
         code = "import sys; sys.path.insert(0, sys.argv[1]); import bssmacro.__main__; from bssmacro.api import Api; r = Api(desktop=False).call('boot'); print(r.get('error') or 'fine')"
-        r = subprocess.run([str(python if python.exists() else sys.executable), "-B", "-c", code, t], cwd=t, capture_output=True, text=True,
-                           env={**__import__("os").environ, "BSSMACRO_HOME": str(Path(t) / "home")})
+        r = subprocess.run([str(python), "-B", "-c", code, t], cwd=t, capture_output=True, text=True,
+                           env={**os.environ, "BSSMACRO_HOME": str(Path(t) / "home")})
         if r.stdout.strip() != "fine":
             raise SystemExit("This version does not open:\n" + r.stdout + r.stderr)
 
