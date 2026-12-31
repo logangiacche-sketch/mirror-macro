@@ -23,6 +23,7 @@ from .ai import ASIDE, FOCAL, Detector, Foe, Gatherer, Tracker, line_box, pause,
 from .movement import Halt, Interrupted, Stopped, Walker, has_walk
 from .overlay import Live
 from .status import Stats, Webhook, blended, clock, human, rate_image, report_image, signed
+from .gamelog import GameLog
 from .vision import CARDS, HUD, Ocr, Screen, find, find_word, match, near, same_page
 from .win import NotReady
 
@@ -35,6 +36,7 @@ SLOT_MOVES = {1: [(4, ["right"]), (20, ["right", "forward"])], 2: [(13, ["forwar
               6: [(12, ["left", "forward"]), (13, ["left"]), (10, ["left", "forward"])]}
 
 
+MOVED, NO_HIVE = "The game moved you to another server", "Your hive is gone"  # still in the game: a hive can be claimed right there
 HIVE_EDGE = 7.5  # tiles to add: half a prompt's reach, plus the gap between slot 1 and the cannon's platform
 
 
@@ -126,6 +128,7 @@ class Engine:
         self.landed_by = ""  # the last trip to a field: its name and how
         self.slow_slot = self.slot_new = False  # measure the hive slot the careful way; it was measured on this trip
         self.place, self.hive_known = None, None  # field we stand in; game window whose hive we checked
+        self.log, self.joined, self.alone = GameLog().poll(), 0, False  # servers joined when the hive was last claimed; a single test is running
         self.balloon_at = store.last("balloon")
         self.field_at = 0.0  # when we came to this field
         self.bosses, self.gathering_for = {}, None
@@ -166,7 +169,7 @@ class Engine:
         self.w.pause.clear()
         self.error, self.trouble, self.skip = "", "", {}
         self.recovering, self.gave_up, self.at_hive, self.quests, self.slow = False, False, False, {}, 1.0
-        self.grounded = set()
+        self.grounded, self.alone = set(), only is not None
         self.g.activate_ok = self.cfg()["capture"]["activate_window"]
         self.stats.reset()
         self.items.reset()
@@ -291,9 +294,16 @@ class Engine:
             self.watcher = threading.Thread(target=self._watch, daemon=True, name="watcher")
             self.watcher.start()
             threading.Thread(target=self._feed, daemon=True, name="feed").start()
-            if only != self.preview:
-                self.ensure_hive()
-            self.ready_chat()
+            try:
+                if only != self.preview:
+                    self.ensure_hive()
+                else:
+                    self.joined = self.game()[1]
+                self.ready_chat()
+            except (NotReady, Halt) as e:
+                if only or not self.cfg()["reconnect"]["enabled"]:
+                    raise NotReady(str(e))
+                self.trouble = self.trouble or str(e)  # the first round joins again
             if only:
                 only()
                 self.say("good", "Test finished")
@@ -305,6 +315,8 @@ class Engine:
                 try:
                     self._one()
                 except NotReady:
+                    if not self.trouble and not self.g.hwnd():
+                        self.trouble = "Roblox closed"
                     if self.gave_up or not self.trouble:  # otherwise the next round reconnects
                         raise
         except Stopped:
@@ -588,6 +600,9 @@ class Engine:
                     raise Halt("Disconnected while resetting")
                 self.slow = min(4.0, self.slow * 1.6)  # and it stays that way until the macro is started again
                 self.say("info", "The reset did not work", "Trying again with more time between the keys")
+                if attempt >= 2 and not self.recovering and not self.alone and self.cfg()["reconnect"]["enabled"]:
+                    self.trouble = NO_HIVE  # no job can do anything without it
+                    raise NotReady(NO_HIVE)
                 continue
             self.up_at = self.tick()
             self.w.rest(0.5)
@@ -602,9 +617,10 @@ class Engine:
 
     def ensure_hive(self):
         """Work out which hive is ours, or claim a free one. Once for each time the game is opened."""
-        game = self.g.hwnd()
+        game = self.game()
         if self.hive_known == game:
             return
+        self.joined = game[1]
         self.set_task("Finding your hive")
         try:
             self.reset(2)
@@ -619,6 +635,10 @@ class Engine:
             else:  # the first trip starts along the hives anyway, and finds it out on the way
                 self.w.learn_slot = self.slot_found
         self.hive_known = game
+
+    def game(self):
+        """The window and the server the player is in."""
+        return self.g.hwnd(), self.log.poll().joins
 
     def slot_found(self, slot):
         if slot != self.cfg()["general"]["hive_slot"]:
@@ -2415,6 +2435,11 @@ class Engine:
             try:
                 if not self.trouble and self.s.disconnected():
                     self.trouble = "Disconnected from the game"
+                log = self.log.poll()
+                if not self.trouble and log.joins != self.joined:
+                    self.trouble = MOVED
+                elif not self.trouble and log.left and now - log.left > 20:
+                    self.trouble = "You are no longer in the game"
                 if c["corrupt"]["enabled"] and now - last["yellow"] > 0.9:  # only the announcements: quick enough for every second
                     last["yellow"] = now
                     self.on_chat(self.s.chat(True))
@@ -2495,25 +2520,53 @@ class Engine:
         if not r["enabled"]:
             self.gave_up = True
             raise NotReady(f"{why}. Automatic reconnect is turned off.")
-        t0 = self.now()
-        for n in range(1, r["max_attempts"] + 1):
-            server = r["private_server"] if n <= 5 or not r["public_fallback"] else ""
+        t0, n, here = self.now(), 0, why in (MOVED, NO_HIVE)
+        while True:  # until it is back, however long that takes
+            n += 1
+            if n > r["max_attempts"]:
+                self.say("warn", "Still not back in the game", f"Trying again in 5 minutes. {why}", hook=True)
+                self.set_detail("Trying again in 5 minutes")
+                self.w.rest(300)
+                n = 1
             self.set_detail(f"{why}. Attempt {n}")
-            self.g.close()
-            self.w.rest(r["delay"])
-            os.startfile(self.join_link(server))
-            if self.wait_loaded():
-                self.trouble, self.at_hive, self.boost = "", False, None
-                self.store.mark("wealth_clock", self.now())  # its hour restarts on joining
-                for p in self.store.state["planters"]:  # planters pause while offline
-                    p["due"] += self.now() - t0
-                    p["ready"] += self.now() - t0
-                if self.claim_hive():
-                    self.ready_chat()
-                    self.say("good", "Reconnected", f"Took {clock(self.now() - t0)}", hook=True)
+            try:
+                if not (here and n == 1):
+                    self.g.close()
+                    self.w.rest(r["delay"])
+                    os.startfile(self.join_link(r["private_server"] if n <= 5 or not r["public_fallback"] else ""))
+                loaded = self.wait_loaded(90 if here and n == 1 else 240)
+                if loaded and self.settle(here and n == 1):
+                    for p in self.store.state["planters"]:  # planters pause while offline
+                        p["due"] += self.now() - t0
+                        p["ready"] += self.now() - t0
+                    self.store.mark("wealth_clock", self.now())  # its hour restarts on joining
+                    self.say("good", "Back at a hive", f"Took {clock(self.now() - t0)}", hook=True)
                     return
-        self.gave_up = True
-        raise NotReady(f"Could not reconnect after {r['max_attempts']} attempts.")
+                why_not = "No free hive on this server" if loaded else "The game did not load"
+            except (NotReady, Halt, OSError, cv2.error) as e:
+                why_not = str(e)
+            self.g.release_all()
+            self.say("info", "Not back yet", f"{why_not}. Joining again")
+
+    def settle(self, here):
+        """In the game again: get a hive. here: it was never closed, so the player can be anywhere and may still have one."""
+        self.trouble, self.at_hive, self.place, self.boost = "", False, None, None
+        self.log.poll().left = None
+        self.joined = self.log.joins
+        if here:
+            self.w.shift_lock(False)
+            self.menu(None)
+            self.respawn()
+            if self.at_hive_prompt():
+                self.reset()
+                self.hive_known = self.g.hwnd(), self.joined
+                self.ready_chat()
+                return True
+            self.face_hive()  # the way to every hive starts with the hives in front
+        if not self.claim_hive():
+            return False
+        self.ready_chat()
+        return True
 
     def wait_loaded(self, limit=240):
         t0 = self.now()
@@ -2549,7 +2602,7 @@ class Engine:
         if self.can_claim():
             return False
         self.store.set("general.hive_slot", slot)
-        self.hive_known, self.w.learn_slot = self.g.hwnd(), None
+        self.hive_known, self.w.learn_slot = (self.g.hwnd(), self.joined), None
         self.say("good", "Claimed a hive", f"Slot {slot}")
         if self.at_hive_prompt():  # we stand on our pad already, facing the honeycomb
             self.w.press("zoom_out", 5)
