@@ -20,15 +20,14 @@ from .machines import PLACES, Machines
 from .tad import Tad
 from .config import field_defaults
 from .ai import ASIDE, FOCAL, Detector, Foe, Gatherer, Tracker, line_box, pause, screen, stand, style
-from .movement import Halt, Interrupted, Stopped, Walker, has_walk
+from .movement import Halt, Interrupted, Missed, Stopped, Walker, has_walk
 from .overlay import Live
 from .status import Stats, Webhook, blended, clock, human, rate_image, report_image, signed
 from .gamelog import GameLog
-from .vision import CARDS, HUD, Ocr, Screen, find, find_word, match, near, same_page
+from .vision import CARDS, HUD, Ocr, Screen, find, find_word, match, near, quest_cards, same_page
 from .win import NotReady
 
 FIELD_WORDS = sorted(D.FIELDS, key=len, reverse=True)
-QUEST_TODO = ((0x55, 0x6C, 0xF4), (0x60, 0xFF, 0x6E))  # BGR progress bar colours of an unfinished row
 # from the middle of the spawn area to each hive slot
 SLOT_MOVES = {1: [(4, ["right"]), (20, ["right", "forward"])], 2: [(13, ["forward", "right"]), (6, ["forward"])],
               3: [(20, ["forward"]), (4, ["back"])], 4: [(13, ["left", "forward"]), (6, ["forward"])],
@@ -120,6 +119,9 @@ class Engine:
         self.stop_flag, self.thread, self.watcher = threading.Event(), None, None
         self.task, self.detail, self.error, self.task_at = "", "", "", 0.0
         self.boost, self.corrupt, self.chat = None, None, ChatWatch()
+        self.corrupt_next = None  # a field that got corrupted while it was still busy in another one
+        self.on_foot = False  # whether the last trip to a pad was a walk instead of the cannon
+        self.for_blender = False  # the current job is for the blender queue
         self.may_leave = False  # whether a corrupted field may break off the current job
         self.skip, self.quests = {}, {}  # giver -> {name, rows, at, fresh}
         self.at_hive, self.trouble, self.recovering, self.gave_up = False, "", False, False
@@ -362,7 +364,7 @@ class Engine:
         for n in range(1, tries + 1):
             try:
                 self.set_task(label, f"Attempt {n}" if n > 1 else "")
-                self.may_leave = key not in jobs_to_finish and key not in D.QUESTS and key not in D.MEMORY
+                self.may_leave = key not in jobs_to_finish and key not in D.QUESTS and key not in D.MEMORY and not self.for_blender
                 try:
                     fn()
                 finally:
@@ -374,11 +376,13 @@ class Engine:
             except (Halt, KeyError) as e:
                 self.g.release_all()
                 self.stats.add("errors")
-                last = n == tries
+                last = n == tries or isinstance(e, Missed)  # that one has been tried often enough
                 self.say("error" if last else "warn", f"{label} failed" if last else f"{label}: retrying ({n} of {tries})", str(e),
                          hook=True, shot=True)
                 if self.s.disconnected():
                     return
+                if last:
+                    break
             except NotReady as e:
                 self.g.release_all()
                 self.at_hive = False
@@ -457,6 +461,9 @@ class Engine:
 
     def next_job(self):
         jobs, c = self.jobs(), self.cfg()["corrupt"]
+        self.for_blender = bool(jobs["blender"])
+        if jobs["blender"]:  # while it is on, the queue goes before everything else
+            return jobs["blender"][0]
         if jobs["corrupt"] and c["interrupt"]:  # a corrupted field does not wait for anything
             return jobs["corrupt"][0]
         for g in self.cfg()["priorities"]:
@@ -518,6 +525,8 @@ class Engine:
     def urgent(self):
         """Reason to leave a field early, or None."""
         c, now = self.cfg(), self.now()
+        if self.blending.due():
+            return "The blender is done"
         if self.hurry():
             return f"{self.corrupt['field']} is corrupted"
         if self.task.startswith("Corrupted field") and c["corrupt"]["interrupt"]:
@@ -763,15 +772,49 @@ class Engine:
             self.w.rest(left)
 
     def travel(self, kind, name, method=None, bees=True):
-        """Go somewhere. A trip that goes wrong is made once more from the hive, since a slow moment can spoil any of them."""
-        try:
-            return self.trip(kind, name, method, bees)
-        except Halt as x:
+        """Go somewhere. A trip that goes wrong is made again from the hive, since a slow moment can spoil any of them."""
+        most = self.cfg()["general"]["pad_retries"]
+        for n in range(most + 1):
+            try:
+                return self.trip(kind, name, method, bees)
+            except Halt as x:
+                if self.s.disconnected():
+                    raise
+                if n == most:
+                    raise Missed(f"{x}. Tried {n + 1} times" if n else str(x)) from x
+                self.say("info", str(x), f"Trying again from the hive ({n + 1} of {most})")
+            self.reset()
+
+    def to_pad(self, kind, route, name, right=lambda text: True, method=None, seconds=2.5, arrive=None, other=lambda: None):
+        """Go to a pad, and again until its prompt shows, as often as the setting allows. True when it does.
+        right(text of the prompt): whether it is the one we want. arrive: done after every trip. other: called when there is no prompt;
+        what it returns ends the search as well, for a machine that is there but not ready."""
+        most, both = self.cfg()["general"]["pad_retries"], has_walk(kind, route) and method != "cannon" and self.w.uses_cannon(kind, route, None)
+        for n in range(most + 1):
+            way = ("walk" if (n + (method == "walk")) % 2 else None) if both else method
+            self.on_foot = way == "walk"
+            try:
+                self.trip(kind, route, way, True)
+                if arrive:
+                    arrive()
+                if self.wait_prompt(seconds) and not self.at_hive_prompt():  # after dying it is the hive that asks
+                    text = self.s.prompt_text().lower()
+                    if "cannon" not in text and right(text):
+                        return True
+                    why = "Another prompt was there"
+                else:
+                    got = other()
+                    if got:
+                        return got
+                    why = "Its prompt did not appear"
+            except Halt as x:
+                why = str(x)
             if self.s.disconnected():
-                raise
-            self.say("info", str(x), "Trying once more from the hive")
-        self.reset()
-        return self.trip(kind, name, method, bees)
+                raise Halt("Disconnected on the way")
+            self.at_hive = False
+            if n < most:
+                self.say("info", f"Missed {name}", f"{why}. Trying again{' on foot' if both and not self.on_foot else ''} ({n + 1} of {most})")
+        raise Missed(f"Missed {name} {most + 1} time{'s' if most else ''}. {why}")
 
     def trip(self, kind, name, method, bees):
         """Every trip starts from the hive so that routes line up."""
@@ -1017,10 +1060,11 @@ class Engine:
         last_look, ended, tidy, gummed, pictured = [0.0], [False], [self.tick()], [0.0], [self.tick() - 240]
         ground_at = [self.tick()]
         ground, died = deque(maxlen=10), "Died and woke up at the hive"
+        odd_at = low_at = woke = None  # when the field was last seen corrupted, since when no field is in view, and whether the hive is
 
         def over():
             """Called constantly while walking. Cheap checks only, about four times a second."""
-            nonlocal honey_at, full_at, why
+            nonlocal honey_at, full_at, why, odd_at, low_at, woke
             now = self.tick()
             if ended[0] or now - last_look[0] < 0.25:
                 return ended[0]
@@ -1044,7 +1088,15 @@ class Engine:
             full_at = (full_at or now) if self.s.last_bag >= slot["backpack"] else None
             if not dupes and (not ground or now - ground[-1][0] >= 0.5):  # corrupted fields have another colour
                 ground.append((now, self.s.green()))
+                if ground[-1][1] >= 0.08:
+                    self.ai.odd = False
+                elif self.s.corrupted(sure=0.5):
+                    odd_at, self.ai.odd = now, True
+                if odd_at and now - odd_at < 20:  # it is still the same field
+                    ground.clear()
             gone = len(ground) == 10 and sorted(g for _, g in ground)[7] < 0.08  # no field in view for 5 seconds
+            low_at, woke = (low_at or now, woke or self.at_hive_prompt()) if gone else (None, None)
+            gone = gone and (woke or now - low_at > 15)  # the hive proves it. Without it something else may have changed the colours
             why2 = died if gone else (stop() or self.trouble or ("Time limit reached" if el > limit * 60 else None) if dupes else  # a full bag does not matter there
                     "Time limit reached" if el > limit * 60 else
                     "Backpack full" if full_at and now - full_at >= gset["full_bag_timeout"] else
@@ -1287,37 +1339,42 @@ class Engine:
         kind = item.get("kind", "gtc")
         on_foot = self.store.state.setdefault("on_foot", {})  # places the cannon flight missed not long ago
         walk = self.now() - on_foot.get(key, -1e9) < 86400 and has_walk(kind, item["route"])
-        self.travel(kind, item["route"], "walk" if walk else "cannon" if item.get("cannon_only") else None)
-        if key == "glue":  # Gummy Bear's Lair opens when gumdrops are used at its gate
-            y = self.find_item("Gumdrops")
+        empty = []
+
+        def arrive():
+            if key != "glue":
+                return
+            y = self.find_item("Gumdrops")  # Gummy Bear's Lair opens when gumdrops are used at its gate
             if y is None:
                 self.menu(None)
-                self.store.mark(key, self.now())
-                self.say("warn", "Glue Dispenser skipped", "You have no Gumdrops to open Gummy Bear's Lair")
-                self.reset()
+                empty.append(True)
                 return
             w, h = self.s.size()
             self.g.drag(40, y, w // 2, h // 2)
             self.menu(None)
             self.w.rest(2)
             self.w.walk(6, ["forward"])
+
+        def other():  # at the right place, but nothing to press
+            wait = self.s.cooldown()
+            return "empty" if empty else ("wait", wait) if wait is not None else "died" if self.fell() else None
         self.set_detail(f"Using {item['name']}")
-        found = self.wait_prompt()
-        wait = None if found else self.s.cooldown()
-        if not found and wait is None and self.fell():  # the Coconut Dispenser is behind the crab, for one. Going again at once ends the same way
+        got = self.to_pad(kind, item["route"], item["name"], lambda text: item["group"] == "memory" or "memory match" not in text,  # that one costs honey
+                          "walk" if walk else "cannon" if item.get("cannon_only") else None, arrive=arrive, other=other)
+        if got == "empty":
+            self.store.mark(key, self.now())
+            self.say("warn", "Glue Dispenser skipped", "You have no Gumdrops to open Gummy Bear's Lair")
+            self.reset()
+            return
+        if got == "died":  # the Coconut Dispenser is behind the crab, for one. Going again at once ends the same way
             self.store.mark(key, self.now() - item["cooldown"] + min(1800, item["cooldown"]))
             self.say("warn", f"Died on the way to {item['name']}", "Trying again in 30 min")
             self.reset()
             return
-        if not found and wait is None and key != "glue" and not walk and has_walk(kind, item["route"]):
-            self.say("info", f"Missed {item['name']}", "Trying again on foot")  # walking is slower but lands exactly
-            self.at_hive = False
-            self.travel(kind, item["route"], "walk")
-            found = self.wait_prompt()
-            wait = None if found else self.s.cooldown()
-            if found or wait is not None:  # walking works here, so do that for the next day
-                on_foot[key] = self.now()
-        if wait is not None:  # already used, maybe by hand: come back when the game's own timer runs out
+        if self.on_foot and not walk:  # walking works here, so do that for the next day
+            on_foot[key] = self.now()
+        if got is not True:  # already used, maybe by hand: come back when the game's own timer runs out
+            wait = got[1]
             self.store.mark(key, self.now() - item["cooldown"] + min(wait, item["cooldown"]))
             if wait == math.inf:
                 self.say("info", f"{item['name']} skipped", f"The game says: {self.s.sign}. Looking again in {clock(item['cooldown'])}")
@@ -1325,10 +1382,6 @@ class Engine:
                 self.say("info", f"{item['name']} is not ready", f"Back in {max(1, round(wait / 60))} min")
             self.reset()
             return
-        if not found:
-            raise Halt(f"Reached {item['name']} but its prompt did not appear")
-        if item["group"] != "memory" and "memory match" in self.s.prompt_text().lower():  # that costs honey
-            raise Halt(f"Ended at a Memory Match instead of {item['name']}")
         self.press_e()
         if item["group"] in ("dispenser", "machine", "booster") and self.wait_prompt(0.5):
             self.press_e()  # still offered: the first press was lost
@@ -1910,19 +1963,24 @@ class Engine:
         now, before = clean(self.ocr.read(self.g.grab(0, top, 306, h - top - 40))), clean(self.bag_page)
         return not any(named(want, t) for t in now) and len(now & before) >= max(4, len(before) // 3)
 
-    def to_planter(self, field):
+    def to_planter(self, field, most=None):
         """Go to where the planter of this field stands."""
         spot = D.PLANT_SPOTS.get(field)
-        for last in (False, False, True):
-            self.travel("gtf" if spot else "gtp", field, bees=False)
-            if spot:
-                self.settle_at(field, spot)
+        most = self.cfg()["general"]["pad_retries"] if most is None else most
+        for n in range(most + 1):
+            try:
+                self.trip("gtf" if spot else "gtp", field, None, False)
+                if spot:
+                    self.settle_at(field, spot)
+            except Halt:
+                if self.s.disconnected() or n == most:
+                    raise
             for _ in range(4):
                 if self.s.on_field():
                     return
                 self.w.rest(0.3)
-            if not last:  # a slow computer can lose a part of the way
-                self.say("info", f"Missed {field}", "Going there again")
+            if n < most:  # a slow computer can lose a part of the way
+                self.say("info", f"Missed {field}", f"Going there again ({n + 1} of {most})")
                 self.at_hive = False
         raise Halt(f"Did not get to the planter spot in {field}")
 
@@ -2002,17 +2060,25 @@ class Engine:
         if self.keep_out(p["field"]):
             p["held"] = True
             return
-        self.to_planter(p["field"])
-        self.set_detail(f"Harvesting {name}")
-        if not self.wait_prompt(3) and not self.search_prompt():
+        most = self.cfg()["general"]["pad_retries"]
+        for n in range(most + 1):
+            self.to_planter(p["field"], None if not n else min(1, most))
+            self.set_detail(f"Harvesting {name}")
+            if self.wait_prompt(3) or self.search_prompt():
+                p.pop("misses", None)
+                break
             p["misses"] = p.get("misses", 0) + 1
+            self.at_hive = False
+            if n < most:
+                self.say("info", f"Missed the {name} in {p['field']}", f"Going there again ({n + 1} of {most})")
+        else:
             if p["misses"] >= 3:
                 st["planters"].remove(p)
                 self.store.save_state()
                 self.say("warn", f"{name} is gone", f"Nothing was found in {p['field']}, so the slot was freed")
                 self.reset()
                 return
-            raise Halt(f"Could not find the {name} in {p['field']}")
+            raise Missed(f"Could not find the {name} in {p['field']}")
         if self.at_hive_prompt():  # knocked out on the way: this is the hive asking, not the planter
             raise Halt(f"Could not get to the {name} in {p['field']}")
         grown = self.s.planter_progress()
@@ -2205,30 +2271,32 @@ class Engine:
         if not self.menu("questlog"):
             raise Halt("The quest log did not open")
         _, h = self.s.size()
-        top, found, prev = self.s.offset + 150, {}, None
+        top, found, prev, other = self.s.offset + 150, {}, None, {}
+        self.unread = {}  # giver -> title of a quest that is there, but of which not every line could be read
         self.g.move(30, top + 50)
         self.w.rest(0.15)
         at_top = False  # the log opens where it was left, which is often right where the quest is
         try:
             for _ in range(41):
                 a = self.g.grab(0, top, 306, h - top - 20)
+                bottom = prev is not None and np.abs(a[:500].astype(np.int16) - prev[:500]).mean() < 1.5  # it does not scroll any further
                 for text, x, y, tw, th in self.ocr.read(a):
                     giver = next((g for g in givers if g not in found and D.QUESTS[g]["name"].split()[0].lower() in text.lower()), None)
                     name = giver and quest_named(text, giver)
-                    if not name:
+                    if not name and not (giver and re.match(rf"\W*{D.QUESTS[giver]['name']}\s*[:;]", text, re.I)):
                         continue
-                    rows = D.QUESTS[giver]["quests"][name]
-                    first = y + th // 2 + 15  # bottom edge of the 30px title bar
-                    part = []
-                    if first + 50 * len(rows) > a.shape[0]:
-                        continue  # cut off: scroll a little further
-                    out = []
-                    for i, (kind, what) in enumerate(rows):
-                        px = a[first + 50 * i + 15, 13:20].astype(int)
-                        todo = any((np.abs(px - np.array(c)) < 12).all(axis=1).any() for c in QUEST_TODO)
-                        out.append((kind, what, not todo))
-                        bar = a[first + 50 * i + 13:first + 50 * i + 16, 12:295].astype(int)  # above the text: green as far as it is
-                        part.append(1.0 if not todo else float((np.abs(bar - np.array(QUEST_TODO[1])) < 24).all(axis=2).mean()))
+                    part, whole = quest_cards(a, y + th // 2)
+                    self.unread.setdefault(giver, name or text.strip())
+                    if not whole and not (name and part and bottom):
+                        continue  # part of it is cut off: scroll a little further
+                    rows = D.QUESTS[giver]["quests"][name] if name else []
+                    if len(part) < len(rows):
+                        continue
+                    rows = [*rows, *[("other", "Something else")] * (len(part) - len(rows))]  # a line we know nothing about still has to be complete
+                    out = [(kind, what, p >= 1) for (kind, what), p in zip(rows, part)]
+                    if not name:
+                        other[giver] = (text.strip(), out), part
+                        continue
                     found[giver], self.quest_part[giver] = (name, out), part
                 if len(found) == len(givers):
                     break
@@ -2238,12 +2306,15 @@ class Engine:
                     self.g.wheel(50)
                     self.w.rest(0.4)
                     continue
-                if prev is not None and np.abs(a.astype(np.int16) - prev).mean() < 1:
+                if bottom:
                     break
                 prev = a
                 self.g.move(30, top + 50)
                 self.g.wheel(-2)
                 self.w.rest(0.35)
+            for g in other.keys() - found.keys():  # a quest that is not in our list
+                found[g], self.quest_part[g] = other[g]
+            self.unread = {g: t for g, t in self.unread.items() if g not in found}
             return found
         finally:
             self.menu(None)
@@ -2259,15 +2330,30 @@ class Engine:
         found = self.read_quests(givers)
         for g in givers:
             old, (name, rows) = self.quests.get(g), found.get(g, (None, []))
+            who, handed = D.QUESTS[g]["name"], (old or {}).get("handed")
+            if g in self.unread:  # never go there on a guess
+                self.quests[g] = dict(name=None, rows=[], at=self.now(), fresh=True, empty=0, handed=handed, refused=(old or {}).get("refused", 0))
+                self.skip[g] = self.now() + 300
+                self.say("warn", f"Could not read the whole {who} quest", f"{self.unread[g]}. Looking again in 5 minutes", pic=g)
+                continue
             self.quests[g] = dict(name=name, rows=rows, at=self.now(), fresh=False, empty=(old or {}).get("empty", 0) if name is None else 0)
+            if old and name and old["name"] in (name, None):
+                self.quests[g]["refused"] = old.get("refused", 0)
+            if handed and name != handed:
+                self.stats.add("quests", 1, who)
+                self.say("good", f"{who} quest complete", handed, hook=True, pic=g)
+            elif handed and all(done for _, _, done in rows):  # it is still in the log, so it was not taken
+                n = self.quests[g]["refused"] = (old or {}).get("refused", 0) + 1
+                self.quests[g]["fresh"] = True
+                wait = min(60, 10 * n)
+                self.skip[g] = self.now() + wait * 60
+                self.say("warn", f"{who} did not take the quest", f"{name}. Trying again in {wait} minutes", hook=True, pic=g)
             if name and (not old or old["name"] != name):
                 self.say("info", f"{D.QUESTS[g]['name']} quest: {name}", "Skipped, as you asked" if self.cfg()["quests"][g]["skip"].get(name) else "", hook=True, pic=g)
 
     def visit_giver(self, giver):
         who, st = D.QUESTS[giver]["name"], self.quests[giver]
-        self.travel("gtq", giver)
-        if not self.wait_prompt():
-            raise Halt(f"Reached {who} but the prompt did not appear")
+        self.to_pad("gtq", giver, who)
         for _ in range(2):  # first talk hands in, second picks up the next quest
             if not self.wait_prompt(2):
                 break
@@ -2280,8 +2366,7 @@ class Engine:
                 self.g.click(w // 2, int(h * 0.76))
                 self.w.rest(0.18)
         if st["name"]:
-            self.stats.add("quests", 1, who)
-            self.say("good", f"{who} quest complete", st["name"], hook=True, pic=giver)
+            st["handed"] = st["name"]  # whether that worked shows in the quest log
         else:
             st["empty"] += 1
             if st["empty"] >= 2:  # talked twice and still no quest we can read: do not stand there all day
@@ -2326,8 +2411,7 @@ class Engine:
     def ant_challenge(self, buy=False):
         """Pick up the free Ant Pass, then fight in the Ant Challenge until it is over."""
         self.store.mark("ant_challenge", self.now())
-        self.travel("gtc", D.COLLECT["ant_pass"]["route"])
-        if self.wait_prompt(1.5):
+        if self.to_pad("gtc", D.COLLECT["ant_pass"]["route"], "the Ant Pass Dispenser", other=lambda: self.s.cooldown() is not None and "wait") is True:
             self.press_e()
             self.store.mark("ant_pass", self.now())
         self.w.walk(12, ["forward", "right"])
@@ -2382,6 +2466,7 @@ class Engine:
         until = self.corrupt["until"]
         before = self.store.state["dupes"]
         came = icon = looked = None  # when it got there, when the icon was last seen, when it last looked for it
+        self.corrupt_next = None
 
         def done():
             nonlocal came, icon, looked
@@ -2389,19 +2474,20 @@ class Engine:
             came = came or now
             if looked is None or now - looked > 0.4:
                 looked = now
-                icon = now if self.s.corrupted() else icon
-            if icon is None and now - came > 12:
+                icon = now if self.s.corrupted(sure=0.55 if icon is None else 0.5) else icon
+            still = self.w.clock() - self.ai.duped_at < 12 and now - came > 12  # duped tokens only come while it lasts
+            if icon is None and now - came > 45 and not still:
                 return "The field is not corrupted"
-            if icon and now - icon > 4:
+            if icon and now - icon > (15 if now < until else 6) and not still:  # one look can miss it, or something can cover it
                 return "The corruption ended"
-            if now > until and icon is None:
+            if now > until and icon is None and not still:
                 return "The corruption ended"
-            if self.corrupt and self.corrupt["field"] != field:
+            if self.corrupt and self.corrupt["field"] != field:  # you asked for another one
                 return f"{self.corrupt['field']} is corrupted now"
             return "Goal reached" if self.store.state["dupes"] >= c["corrupt"]["goal"] else None
         self.gather(slot, 30, "Collecting duped tokens", done, dupes=True)
         if self.corrupt and self.corrupt["field"] == field:
-            self.corrupt = None
+            self.corrupt, self.corrupt_next = self.corrupt_next, None
         got = self.store.state["dupes"] - before
         self.store.save_state()
         self.say("good", f"Got {got} duped token{'' if got == 1 else 's'} this session", f"In {field}. {self.store.state['dupes']:,} of {c['corrupt']['goal']:,} in total", hook=True, pic="glitched")
@@ -2418,7 +2504,11 @@ class Engine:
             return
         for f, text in self.chat.new(lines, self.now()):
             if c["fields"][f] and not (self.corrupt and self.corrupt["field"] == f and self.now() - self.corrupt["at"] < 90):
-                self.corrupt = dict(field=f, at=self.now(), until=self.now() + c["minutes"] * 60)
+                new = dict(field=f, at=self.now(), until=self.now() + c["minutes"] * 60)
+                if self.corrupt and self.corrupt["field"] != f and self.task == f"Corrupted field: {self.corrupt['field']}":
+                    self.corrupt_next = new  # first finish the one it is in
+                else:
+                    self.corrupt = new
                 if c["notify"]:
                     self.say("info", f"{f} is corrupted", text.strip()[:160], hook=True, pic="field" + f)
 

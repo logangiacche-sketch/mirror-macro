@@ -63,7 +63,9 @@ Send them the link to the newest release on GitHub, or `Mirror-Macro.exe` from i
 
 **Duped tokens** have a black and white ring and float 14 studs above the ground. Mirror stands right below them for about a second, and may use the entire field for them. The round yellow icon above your own head looks a little like one and is ignored.
 
-**Quests:** Mirror looks in the quest log while it is still in the field, about when the line should be full, and leaves as soon as the field has nothing more to give. A bug that a quest asks for is fought in a field the quest also wants pollen from when there is one, and Mirror stays there to gather. When several quests are on, it prefers a field that helps more than one of them.
+**Missed pads:** when the button of a machine, bear or planter does not show up, or it does not land in the field, Mirror resets and goes again, by cannon and on foot in turn. It does so up to 5 times, which you can change in Settings, Advanced. Then the job waits 10 minutes.
+
+**Quests:** Mirror looks in the quest log while it is still in the field, about when the line should be full, and leaves as soon as the field has nothing more to give. A bug that a quest asks for is fought in a field the quest also wants pollen from when there is one, and Mirror stays there to gather. When several quests are on, it prefers a field that helps more than one of them. A quest is only handed in when every line of it was seen and is complete.
 
 **Planter bonus items:** Planters, Bonus items lists 41 items and the planters that give them, with the fields in order and the cooldown. Tick what you want. Mirror grows it step by step, one bonus at a time, waits until it can pay again and also counts harvests it made for something else. A cooldown with a ? has never been measured, so a month is assumed; the gear changes it. In Manual, bonus items use a slot that you leave empty.
 
@@ -73,7 +75,7 @@ Send them the link to the newest release on GitHub, or `Mirror-Macro.exe` from i
 
 **Glider only:** the Gummy Beacon and the Robo Party Cake can only be reached by cannon and glider. Without them Mirror says so once and skips these two.
 
-**Corrupted fields:** the chat is read every second. When Science Bear says a field is corrupted, Mirror stops what it is doing and goes there, except in the middle of planters, quests or memory match. It collects every ability token, because that is what makes duped ones, and searches all four parts of the field. The pink smiley in the buff bar decides how long it stays: once that is gone, normal gathering goes on.
+**Corrupted fields:** the chat is read every second. When Science Bear says a field is corrupted, Mirror stops what it is doing and goes there, except in the middle of planters, quests or memory match. It collects every ability token, because that is what makes duped ones, and searches all four parts of the field. The pink smiley in the buff bar decides how long it stays: once that has been gone for 15 seconds and no duped tokens show up any more, normal gathering goes on. If another field gets corrupted meanwhile, it finishes the first one and then goes there.
 
 **Depth:** the AI sets the camera to an exact angle and works out from it where on the ground each token lies, near or far, in the middle or at the side. It takes the average of several looks, corrects its own position by things that lie still, and remembers for 4 seconds what the camera has turned away from.
 
@@ -128,11 +130,12 @@ The alt goes to the field the main is in, and can start and stop with it. Messag
 
 ## The blender queue
 
-Tools, Blender. Queue what you want, such as 50 Tropical Drinks, 5 at a time. Mirror counts your supplies in the inventory, crafts the parts first, and comes back when the blender is done. It only collects what the next batch is missing: with enough for 3 of 5, it gets the supplies for 2.
+Tools, Blender. Queue what you want, such as 50 Tropical Drinks, 5 at a time. Mirror counts your supplies in the inventory, crafts the parts first, and comes back when the blender is done. It only collects what the next batch is missing: with enough for 3 of 5, it gets the supplies for 2. While the queue is on it goes before every other job: Mirror leaves the field as soon as the blender is done.
 
 - **Missing supplies** come from the Coconut, Strawberry and Blueberry Dispensers and from AI Gather in the field that drops them. Neonberries, Bitterberries, Honeysuckle, Whirligigs and Magic Beans you need to get yourself.
 - **You have:** if a number could not be read, type it in.
 - **Royal Jelly:** switch on buying and set the most honey it may spend. Mirror counts one million for each, the highest price, and only presses Buy when the shop shows the right amount.
+- **Tickets:** switch on speeding up and set the most tickets it may spend. One ticket finishes 10 Gumdrops or Moon Charms, or 1 of anything else, so Mirror makes those two in full tens. It reads the price on the button before it pays, and puts the next part in right away, all in one visit.
 - **The way to the shop** has to be shown once: press **Show Mirror the way**, and walk from the red cannon to the Royal Jelly Shop with the keyboard only.
 
 ## Train the AI

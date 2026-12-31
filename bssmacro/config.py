@@ -43,7 +43,7 @@ def defaults():
     return dict(
         version=VERSION,
         general=dict(move_speed=28.0, hive_slot=1, hive_bees=25, move_method="cannon", auto_update=True, red_cannon=True, glider=True,
-                     key_delay=20, reset_delay=350, walls=True, eco=False, setup_done=False, max_task_retries=3, monster_respawn=0, bee_wait=15),
+                     key_delay=20, reset_delay=350, walls=True, eco=False, setup_done=False, max_task_retries=3, pad_retries=5, monster_respawn=0, bee_wait=15),
         hotkeys=dict(start="F1", pause="F2", stop="F3", overlay="F4"),
         capture=dict(fps=20, frame_check=True, freeze_seconds=30, black_check=True, activate_window=True),
         appearance=dict(theme="dark", accent="mint", on_top=False, motion=True),
@@ -72,7 +72,7 @@ def defaults():
         machines=dict(printer=dict(enabled=False, egg="Basic", left=5), stack=dict(enabled=False, tickets=100, every=15),
                       condenser=dict(enabled=False, keep=0, nectars={n: True for n in D.NECTARS})),
         tad=dict(enabled=False, role="main", code="", follow_start=False, alone="own"),  # two computers side by side
-        blender=dict(enabled=False, gather=True, minutes=10, buy_jelly=False, jelly_honey=100),  # jelly_honey: in millions
+        blender=dict(enabled=False, gather=True, minutes=10, buy_jelly=False, jelly_honey=100, tickets=False, ticket_max=20, ticket_for="all"),  # jelly_honey: in millions
         planters=dict(enabled=False, setup_done=False, auto=True, max_planters=3, owned={k: k in ("Plastic",) for k in D.PLANTERS},
                       paper_stock=0, ticket_stock=0, festive_stock=0, sticker_stock=0,
                       nectars={k: dict(enabled=True, target=v, priority=i + 1) for i, (k, v) in enumerate(
@@ -90,7 +90,7 @@ def defaults():
 # numeric limits: path pattern -> (min, max)
 LIMITS = {
     r"general\.move_speed": (10, 80), r"general\.hive_slot": (1, 6), r"general\.hive_bees": (1, 50),
-    r"general\.key_delay": (0, 200), r"general\.reset_delay": (100, 3000), r"general\.max_task_retries": (1, 10), r"general\.monster_respawn": (0, 60),
+    r"general\.key_delay": (0, 200), r"general\.reset_delay": (100, 3000), r"general\.max_task_retries": (1, 10), r"general\.pad_retries": (0, 20), r"general\.monster_respawn": (0, 60),
     r"capture\.fps": (10, 30), r"capture\.freeze_seconds": (10, 300), r"reconnect\.max_attempts": (1, 50),
     r"reconnect\.delay": (0, 600), r".*\.length": (4, 120), r".*\.width": (4, 120), r".*\.reps": (1, 10),
     r".*\.loot_seconds": (10, 180), r"machines\.printer\.left": (0, 999), r"machines\.stack\.tickets": (0, 100000), r"machines\.stack\.every": (15, 1440), r"machines\.condenser\.keep": (0, 12), r".*\.amulet_minutes": (1, 720), r"bugs\..*\.minutes": (1, 1440), r"corrupt\.minutes": (1, 60), r".*\.minutes": (1, 240),
@@ -102,7 +102,7 @@ LIMITS = {
     r"ai\.dupe_height": (1, 7), r"ai\.scan_every": (3, 600), r"ai\.scan_idle": (1, 60),
     r".*\.leash": (20, 100), r".*\.stay": (3, 20), r"general\.bee_wait": (0, 40), r".*\.distance_weight": (0, 100), r"ai\.onnx_size": (320, 1280),
     r"collect\.booster_gap": (0, 60),
-    r"blender\.jelly_honey": (0, 1000000), r"corrupt\.goal": (1, 100000), r"planters\.max_planters": (1, 3),
+    r"blender\.jelly_honey": (0, 1000000), r"blender\.ticket_max": (0, 100000), r"corrupt\.goal": (1, 100000), r"planters\.max_planters": (1, 3),
     r"planters\.harvest_hours": (0.25, 24), r"planters\.bonus\..*\.days": (0, bonus.ONCE), r"planters\..*_stock": (0, 9999), r"planters\..*\.target": (0, 100),
     r"planters\.glitter_slot": (0, 7),
 }
@@ -114,7 +114,7 @@ CHOICES = {
     r"gather\.balloon_mode": ["smart", "always", "after_gather"], r"ai\.detector": ["builtin", "onnx"],
     r"ai\.hive": list(D.HIVES),
     r".*\.trigger": ["gather_start", "gather_minute", "interval", "at_hive", "attacking", "backpack", "boosted", "quest"],
-    r"machines\.printer\.egg": ["Basic", "Silver", "Gold", "Diamond", "Mythic"], r"tad\.role": ["main", "alt"], r"tad\.alone": ["own", "wait"], r"bosses\..*\.amulet": ["keep", "take", "wait"], r"planters\.harvest": ["full", "interval"], r"planters\.smoking": ["harvest", "hold", "stop"],
+    r"blender\.ticket_for": ["all", "ten"],     r"machines\.printer\.egg": ["Basic", "Silver", "Gold", "Diamond", "Mythic"], r"tad\.role": ["main", "alt"], r"tad\.alone": ["own", "wait"], r"bosses\..*\.amulet": ["keep", "take", "wait"], r"planters\.harvest": ["full", "interval"], r"planters\.smoking": ["harvest", "hold", "stop"],
     r"appearance\.theme": ["dark", "light", "system"], r"appearance\.accent": ["mint", "gold", "sky", "rose"],
     r".*\.location": D.LOCATIONS, r"gather\.sprinkler": list(D.SPRINKLERS),
 }

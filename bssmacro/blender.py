@@ -2,15 +2,18 @@
 import math
 import re
 
+import cv2
+import numpy as np
 
 from . import data as D
-from .movement import Halt, Interrupted, has_walk
+from .movement import Halt, Interrupted
 from .vision import _load, find, match, read_amount
 
 EACH = 300  # seconds the blender needs for one item
 JELLY = 1_000_000  # honey for one royal jelly at most: 250,000 for the first, 10,000 more for each one after it
 RECOUNT = 1200  # seconds after which it looks in the inventory again
 RETRY = 1800  # seconds something that did not work is left alone
+TEN = ("gumdrops", "moon_charm")  # one ticket finishes ten of these, and one of anything else
 
 # what the blender makes, in the words of the wiki: key -> (name, {ingredient: amount})
 RECIPES = {
@@ -58,7 +61,7 @@ def art(key):
 def fresh(state):
     """The blender's part of the run state, with everything in it."""
     b = state.setdefault("blender", {})
-    for k, v in dict(queue=[], stock={}, counted=0.0, making=None, spent=0, hold={}, note="").items():
+    for k, v in dict(queue=[], stock={}, counted=0.0, making=None, spent=0, tickets=0, hold={}, note="").items():
         b.setdefault(k, v)
     return b
 
@@ -116,10 +119,37 @@ def batches(b, now):
             yield steps, lack
 
 
-def next_job(b, now, can=lambda k: False):
+def price(item, n):
+    """How many tickets it takes to finish these at once."""
+    return math.ceil(n / 10) if item in TEN else n
+
+
+def sped(cfg, item):
+    """Whether tickets are to be used on this item."""
+    return cfg["tickets"] and (cfg["ticket_for"] == "all" or item in TEN)
+
+
+def full_tens(b, item, n, steps):
+    """Ten cost as much as one: how many to make so that no part of a ticket is lost.
+    Never more than was asked for of the item itself, and never with something another part of the batch needs."""
+    if item not in TEN:
+        return n
+    more = min(100, 10 * math.ceil(n / 10))
+    if is_goal(b, item):
+        more = min(more, sum(left(q) for q in b["queue"] if q["item"] == item))
+    other = {}
+    for i, m in steps:
+        for k, each in RECIPES[i][1].items() if i != item else ():
+            other[k] = other.get(k, 0) + each * m
+    fits = min((b["stock"].get(k, 0) - other.get(k, 0)) // each for k, each in RECIPES[item][1].items())
+    return more if fits >= more else n
+
+
+def next_job(b, now, can=lambda k: False, tens=False):
     """What to do for the queue right now: ("craft", item, amount), ("get", {supply: how many are missing}) or None.
     A batch is only started whole. What it lacks is fetched first, as long as can(supply) says there is a way.
-    When there is no way, it makes as many as it can and goes on to the next thing in the queue."""
+    When there is no way, it makes as many as it can and goes on to the next thing in the queue.
+    tens: tickets are used, so fill them up."""
     for steps, lack in batches(b, now):
         ways = {k: n for k, n in lack.items() if can(k)}
         part = None
@@ -129,7 +159,7 @@ def next_job(b, now, can=lambda k: False):
             n = min(n, 100)
             have = min(b["stock"].get(k, 0) // each for k, each in RECIPES[item][1].items())
             if have >= n:
-                return "craft", item, n
+                return "craft", item, full_tens(b, item, n, steps) if tens else n
             if have > 0:
                 part = part or ("craft", item, have)
         if ways:
@@ -141,9 +171,9 @@ def next_job(b, now, can=lambda k: False):
     return None
 
 
-def next_craft(b, now, can=lambda k: False):
+def next_craft(b, now, can=lambda k: False, tens=False):
     """(item, amount) that can go into the blender right now, or None."""
-    job = next_job(b, now, can)
+    job = next_job(b, now, can, tens)
     return job[1:] if job and job[0] == "craft" else None
 
 
@@ -204,7 +234,7 @@ def view(state, cfg, now):
         rows.append(dict(key=k, name=NAMES[k], pic=art(k), need=need[k], have=b["stock"].get(k, 0), lack=lack.get(k, 0), craft=todo.get(k, 0) if k in RECIPES else 0, how=how))
     return dict(queue=[dict(q, name=NAMES[q["item"]], pic=art(q["item"])) for q in b["queue"]], rows=rows, crafts=sum(todo.values()),
                 seconds=sum(todo.values()) * EACH, making=b["making"] and dict(b["making"], name=NAMES[b["making"]["item"]]),
-                short=[dict(name=NAMES[k], pic=art(k), n=n) for k, n in short.items()], spent=b["spent"], jelly_cost=lack.get("royal_jelly", 0) * JELLY, counted=b["counted"], note=b["note"], way=bool(state.get("jelly_way")))
+                short=[dict(name=NAMES[k], pic=art(k), n=n) for k, n in short.items()], spent=b["spent"], tickets=b["tickets"], ticket_cost=sum(price(k, n) for k, n in todo.items() if sped(dict(cfg, tickets=True), k)), jelly_cost=lack.get("royal_jelly", 0) * JELLY, counted=b["counted"], note=b["note"], way=bool(state.get("jelly_way")))
 
 
 def edit(state, action, *a):
@@ -236,6 +266,8 @@ def edit(state, action, *a):
         b["counted"], b["hold"], b["note"] = 0.0, {}, ""
     elif action == "spent":
         b["spent"] = 0
+    elif action == "tickets":
+        b["tickets"] = 0
     elif action == "forget_way":
         state.pop("jelly_way", None)
     else:
@@ -263,7 +295,7 @@ class Blending:
         if now - b["counted"] > RECOUNT and ok("blend_count"):
             return "blend_count", "Counting blender supplies", self.count
         busy = b["making"] and b["making"]["until"] > now
-        job = next_job(b, now, self.can)
+        job = next_job(b, now, self.can, cfg["tickets"])
         craft = job[1:] if job and job[0] == "craft" else None
         if not busy and (b["making"] or craft) and ok("blend"):
             return "blend", f"Blender: {NAMES[craft[0]]}" if craft else "Emptying the blender", self.blend
@@ -305,7 +337,7 @@ class Blending:
         e = self.e
         field = RAW[k][1]["field"]
         slot = dict(e.cfg()["gather"]["field_defaults"][field], mode="ai")
-        e.gather(slot, e.cfg()["blender"]["minutes"], f"{n:,} {NAMES[k]} needed for the blender", stop=lambda: "The blender is done" if self.due() else e.urgent())
+        e.gather(slot, e.cfg()["blender"]["minutes"], f"{n:,} {NAMES[k]} needed for the blender", stop=lambda: "The blender is done" if self.due() else None)  # nothing goes before the queue
         self.b["counted"] = 0.0
 
     def count(self):
@@ -361,18 +393,11 @@ class Blending:
         return got, seen
 
     def reach(self):
-        """Travel to the blender and open it. Walks when the cannon missed it."""
+        """Travel to the blender and open it."""
         e = self.e
-        for method in (None, "walk"):
-            if method and (e.w.method() == "walk" or not has_walk("gtc", "blender")):
-                break
-            e.at_hive = e.at_hive and not method
-            e.travel("gtc", "blender", method)
-            if e.wait_prompt() and "blend" in e.s.prompt_text().lower():  # the game next to it costs 500,000 honey
-                e.press_e()
-                e.w.rest(0.5)
-                return
-        raise Halt("Reached the blender but its prompt did not appear")
+        e.to_pad("gtc", "blender", "the blender", lambda text: "blend" in text)  # the game next to it costs 500,000 honey
+        e.press_e()
+        e.w.rest(0.5)
 
     def try_route(self):
         """Only the way there: open the blender's window, close it again and go home. Nothing is put in or taken out."""
@@ -435,7 +460,7 @@ class Blending:
         if self.sees("cancel"):  # somebody left it at the question how many
             self.click(230, 130)
             e.w.rest(0.5)
-        if self.sees("busy"):
+        if self.sees("busy") and not (b["making"] and self.speed_up()):
             self.close()
             b["hold"]["blend"] = e.now() + 600
             if b["making"]:
@@ -444,18 +469,70 @@ class Blending:
             e.say("info", "The blender is still busy", "Looking again in 10 minutes", hook=True)
             return self.leave()
         b["note"] = ""
-        if self.sees("done"):
-            self.click(-120, 120)
-            e.w.rest(0.8)
-        m = finished(b, e.now())  # with nothing left in it, it was already taken out by hand
-        if m:
-            e.stats.add("blended", m["n"], NAMES[m["item"]])
-            e.say("good", f"Blended {m['n']} {NAMES[m['item']]}", self.progress(), hook=True, pic=art(m["item"]))
-        craft = next_craft(b, e.now(), self.can)
-        if craft:
-            self.start(*craft)
+        for _ in range(60):  # with tickets the next thing goes in right away
+            if self.sees("done"):
+                self.click(-120, 120)
+                e.w.rest(0.8)
+            m = finished(b, e.now())  # with nothing left in it, it was already taken out by hand
+            if m:
+                e.stats.add("blended", m["n"], NAMES[m["item"]])
+                e.say("good", f"Blended {m['n']} {NAMES[m['item']]}", self.progress(), hook=True, pic=art(m["item"]))
+                e.store.save_state()
+            craft = next_craft(b, e.now(), self.can, e.cfg()["blender"]["tickets"])
+            if not craft or not self.start(*craft) or not self.speed_up(True):
+                break
         self.close()
         self.leave()
+
+    def asked(self, box=False):
+        """The number of tickets on the yellow button of the window, or in the question that follows it. Read twice, or None."""
+        w, h = self.e.s.size()
+        a = self.e.g.grab(w // 2 - 200, h // 2 - 95, 400, 90) if box else self.e.g.grab(w // 2 + 12, int(h * 0.48) + 86, 250, 90)
+        ink = np.where(a.min(axis=2) > 170, 0, 255).astype(np.uint8)  # white letters on yellow are hard to read as they are
+        a = cv2.cvtColor(cv2.copyMakeBorder(ink, 30, 30, 30, 30, cv2.BORDER_CONSTANT, value=255), cv2.COLOR_GRAY2BGR)
+        got = [re.search((r"blending" if box else r"up") + r"\s*for\s*([\dIl|O,]+)\s*tick", " ".join(l[0] for l in self.e.ocr.read(a, k)), re.I) for k in (2, 3)]
+        got = [re.sub(r"\D", "", m[1].translate(str.maketrans("IilL|Oo", "1111100"))) for m in got if m]  # a lone 1 is read as the letter I
+        return int(got[0]) if len(got) == 2 and got[0] and got[0] == got[1] else None
+
+    def speed_up(self, just=False):
+        """Finish what is in the blender with tickets. True when it is done. Only pays the price it expects, and never more than you allow.
+        just: it was started right now, so the price has to be exactly that. Later it can be lower."""
+        e, b = self.e, self.b
+        cfg, m = e.cfg()["blender"], b["making"]
+        if not sped(cfg, m["item"]):
+            return False
+        most = price(m["item"], m["n"])
+        if b["tickets"] + most > cfg["ticket_max"]:
+            if b["note"] != (note := f"No tickets used: {b['tickets']} of {cfg['ticket_max']} are spent, and this needs {most}."):
+                b["note"] = note
+                e.say("info", "Blending without tickets", note)
+            return False
+        n = self.asked()
+        if not n or n > most or just and n != most:
+            e.say("warn", "No tickets used", f"The button should say {most}, but " + (f"it says {n}" if n else "it could not be read"), shot=True)
+            return False
+        self.click(136, 130)
+        for _ in range(8):  # "Complete blending for 1 Ticket?"
+            e.w.rest(0.3)
+            if e.dialog_open():
+                break
+        if self.asked(True) != n:
+            e.dialog(False)
+            e.say("warn", "No tickets used", f"The game did not ask for the {n} it showed on the button", shot=True)
+            return False
+        b["tickets"] += n  # counted before the click, so it can never spend more than you allow
+        e.store.save_state()
+        e.dialog(True)
+        for _ in range(12):
+            e.w.rest(0.4)
+            if self.sees("done") or not self.sees("busy") and self.page():
+                m["until"] = e.now()
+                e.say("good", f"Used {n} ticket{'' if n == 1 else 's'} on {m['n']} {NAMES[m['item']]}", f"{b['tickets']} of {cfg['ticket_max']} spent", pic="ticket")
+                return True
+        b["tickets"] -= n
+        e.dialog(False)
+        e.say("warn", "The tickets were not taken", "Maybe you do not have enough. It blends at the normal speed")
+        return False
 
     def leave(self):
         self.e.store.save_state()
@@ -484,7 +561,7 @@ class Blending:
             b["counted"], b["hold"][item] = 0.0, e.now() + RETRY
             b["note"] = f"The blender says you do not have enough for {NAMES[item]}."
             e.say("warn", f"Not enough for {NAMES[item]}", "Counting your supplies again")
-            return
+            return False
         self.click(0, 130)
         for _ in range(n - 1):
             self.click(-60, 140)
@@ -498,6 +575,7 @@ class Blending:
         took(b, item, n)
         b["making"] = dict(item=item, n=n, until=e.now() + n * EACH, goal=goal)
         e.say("good", f"Blending {n} {NAMES[item]}", f"Done in {math.ceil(n * EACH / 60)} min", hook=True, pic=art(item))
+        return True
 
     # royal jelly -------------------------------------------------------------------
     def buy(self):
@@ -553,16 +631,24 @@ class Blending:
 
     def walk_way(self):
         """From the cannon to the Royal Jelly Shop, the way you showed."""
-        e = self.e
-        if not e.at_hive:
-            e.reset()
-        e.convert()
-        e.at_hive, e.place, e.w.at_pad = False, None, None
-        e.set_detail("Walking to the Royal Jelly Shop")
-        e.w.play([["ramp"], ["cannon"], *e.store.state["jelly_way"]], "walk")
-        e.w.anchor()
-        if not e.wait_prompt():
-            raise Halt("The way you showed did not end at the Royal Jelly Shop")
+        e, most = self.e, self.e.cfg()["general"]["pad_retries"]
+        for n in range(most + 1):
+            if not e.at_hive:
+                e.reset()
+            e.convert()
+            e.at_hive, e.place, e.w.at_pad = False, None, None
+            e.set_detail("Walking to the Royal Jelly Shop")
+            try:
+                e.w.play([["ramp"], ["cannon"], *e.store.state["jelly_way"]], "walk")
+                e.w.anchor()
+                if e.wait_prompt() and "jelly" in e.s.prompt_text().lower():
+                    return
+            except Halt:
+                if e.s.disconnected():
+                    raise
+            if n < most:
+                e.say("info", "Missed the Royal Jelly Shop", f"Going there again ({n + 1} of {most})")
+        raise Halt("The way you showed did not end at the Royal Jelly Shop")
 
     def learn(self):
         """Go to the cannon, then remember every key you press on your way to the shop."""

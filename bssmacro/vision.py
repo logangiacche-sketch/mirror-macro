@@ -35,6 +35,33 @@ DIGITS = dict(np.load(ASSETS / "digits.npz"))  # the characters of the amounts i
 E_KEY = cv2.imdecode(np.fromfile(ASSETS / "e_key.png", np.uint8), 0)
 
 
+def quest_cards(a, title):
+    """The lines of the quest whose title has its middle at y = title, in a picture of the quest log: ([how full from 0 to 1], whether its end is in view).
+    Only 1 means complete. Only what really looks like a line counts, since the picture goes on below the log with the game itself."""
+    b, g, r = (a[:, :, i].astype(np.int16) for i in range(3))
+    red = (abs(b - 0x55) < 14) & (abs(g - 0x6C) < 14) & (abs(r - 0xF4) < 14)
+    busy = (abs(b - 0x60) < 14) & (abs(g - 0xFF) < 14) & (abs(r - 0x6E) < 14)  # the filled part of an unfinished line
+    green = (g > 225) & (b > 80) & (b < 165) & (r > 80) & (r < 170)
+    solid = np.minimum((red | green)[:, 11:18].mean(axis=1), (red | green)[:, 288:294].mean(axis=1)) > 0.8  # beside the text
+    gap = (abs(a[:, 20:280].astype(np.int16) - (152, 131, 90)).max(axis=2) < 40).mean(axis=1) > 0.95  # the strip between two quests
+    out, y = [], title + 18
+    while y < min(len(a), title + 36) and not solid[y]:
+        y += 1
+    while y < len(a) and solid[y]:
+        end = y + int(np.argmin(np.append(solid[y:], False)))
+        bar = slice(y + 2, y + 5), slice(14, 292)  # above the text
+        if not 37 <= end - y <= 43 or (red | green)[bar].mean() < 0.9:
+            return out, False  # cut off by the edge of the log
+        full = float(green[bar].mean())
+        out.append(1.0 if full > 0.97 and busy[bar].mean() < 0.1 else min(0.99, full))
+        y = end
+        while y < min(len(a), end + 14) and not solid[y]:
+            y += 1
+        if y == end + 14:
+            return out, bool(gap[end + 12:end + 17].all())
+    return out, False
+
+
 def read_amount(a, y):
     """The amount on the picture of an item in the inventory: 'x1270' or '12/15'. y is the middle of its name.
     The text reader fails on these: they are small, with a black edge, and on top of the picture."""
@@ -58,11 +85,14 @@ def read_amount(a, y):
     if foot > 33:  # cut off by the edge of the list
         return None
     text = ""
-    for x, top, w, h, pic in sorted((p for p in parts if abs(p[1] + p[3] - foot) <= 7 and p[3] >= 0.65 * tall), key=lambda p: p[0]):
+    line = sorted((p for p in parts if abs(p[1] + p[3] - foot) <= 7 and p[3] >= 0.65 * tall), key=lambda p: p[0])
+    for i, (x, top, w, h, pic) in enumerate(line):
         pic = cv2.resize(pic, (10, 16), interpolation=cv2.INTER_AREA)
         off = np.abs(DIGITS["pics"] - pic).mean(axis=(1, 2)) / 255 + 0.4 * np.abs(DIGITS["shape"] - w / h)
         k = int(off.argmin())
         if off[k] > 0.17:
+            if 0 < i < len(line) - 1 and line[i + 1][0] - line[i - 1][0] - line[i - 1][2] < 5:
+                continue  # no digit fits in there: a bright spot of the picture between two of them
             return None
         text += str(DIGITS["names"][k])
     m = re.fullmatch(r"x(\d+)|(\d+)/\d+", text)
@@ -525,14 +555,14 @@ class Screen:
         a = self.g.grab(0, self.offset + 42, min(w, 1400), 52)
         return cv2.resize(a, None, fx=0.508, fy=0.508, interpolation=cv2.INTER_AREA)
 
-    def corrupted(self, bar=None):
+    def corrupted(self, bar=None, sure=0.55):
         """Is the icon of a corrupted field, the pink smiley on black, in the buff bar?"""
         a = self.buffs() if bar is None else bar
         pink = np.clip(np.minimum(a[:, :, 0].astype(np.float32), a[:, :, 2]) - a[:, :, 1], 0, 255)
         t = STATUS["corrupt"]
         r = np.nan_to_num(cv2.matchTemplate(pink, t.astype(np.float32), cv2.TM_CCOEFF_NORMED), posinf=0, neginf=0)
         _, best, _, (x, y) = cv2.minMaxLoc(r)
-        return best > 0.55 and float(np.median(a[y + 1:y + 12, x + 1:x + t.shape[1] - 1].max(axis=2))) < 70
+        return best > sure and float(np.median(a[y + 1:y + 12, x + 1:x + t.shape[1] - 1].max(axis=2))) < 70
 
     def pop_star(self, bar=None):
         """Is a Pop Star going? Its icon is the blue star with bubbles."""

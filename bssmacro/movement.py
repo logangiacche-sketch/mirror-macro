@@ -28,6 +28,10 @@ class Halt(Exception):
     """Travel cannot continue: reset and try again."""
 
 
+class Missed(Halt):
+    """It went there as often as it may and never arrived, so there is no use in trying right away again."""
+
+
 VEC = {"forward": (0, 1), "back": (0, -1), "left": (-1, 0), "right": (1, 0)}
 
 

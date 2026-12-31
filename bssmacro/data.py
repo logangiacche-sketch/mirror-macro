@@ -51,7 +51,7 @@ SHADE = {"Spider": 3.8}  # tiles at the far end that lie in deep shadow, so that
 
 
 # Storms drop their tokens in the fields, not at the machine: (field, the walk from the pad into it, where that ends in tiles from the middle, the token to go for first)
-STORMS = {"honeystorm": ("Clover", [["walk", 7.0, ["forward", "left"]], ["walk", 12.0, ["forward"]], ["press", "cam_left", 2]], (-2.0, -1.5), "honey"),
+STORMS = {"honeystorm": ("Clover", [["walk", 0.5, ["left"]], ["walk", 7.0, ["forward", "left"]], ["walk", 12.0, ["forward"]], ["press", "cam_left", 2]], (-2.0, -1.5), "honey"),
           "snow_machine": ("Clover", [["walk", 20.0, ["left"]], ["walk", 17.0, ["forward"]], ["walk", 4.0, ["forward", "left"]], ["walk", 9.0, ["forward"]], ["press", "cam_left", 2]], (-0.5, -1.25), "snowflake")}
 LANDINGS = {"Spider/cannon": (3.0, 9.8), "Pine Tree/cannon": (0.0, 4.6), "Blue Flower/cannon": (-1.8, 0.2), "Bamboo/cannon": (-3.6, 0.2), "Rose/cannon": (4.8, 0.5),
             "Sunflower/walk": (0.0, 2.2), "Clover/cannon": (-5.2, -2.5), "Strawberry/cannon": (3.5, 0.8), "Mushroom/walk": (-3.5, 1.5), "Pineapple/cannon": (3.8, 3.2),

@@ -1053,6 +1053,7 @@ class Gatherer:
         self.glance = 0.12  # seconds one look takes
         self.facing, self.practice, self.base, self.avoid, self.picks = (), Practice(), {}, [], Pickups()
         self.whole, self.duped_at, self.under = False, 0.0, None
+        self.odd = False  # the field got corrupted while it was gathering there
         self.signs, self.blooms, self.any_colour, self.only_colour = Signs(ocr), Blooms(), False, None
         self.post, self.posts, self.fixed_at, self.near = None, [], 0.0, False
         self.began, self.early = 0.0, (0.0, 0.0)
@@ -1086,7 +1087,7 @@ class Gatherer:
         self.last_found = self.last_scan = now
         self.half, self.home, self.policy.extra, self.policy.floor = half, home, {}, 0.0
         self.facing, self.base, self.avoid, self.turned = facing, {}, [], now
-        self.whole, self.near, self.policy.dupes_first, self.duped_at = whole, near, whole, now
+        self.whole, self.near, self.policy.dupes_first, self.duped_at, self.odd = whole, near, whole, now, False
         self.blooms, self.any_colour, self.only_colour = Blooms(), False, None
         self.post, self.posts, self.fixed_at = None, [], now  # where the sprinkler is seen to stand
         self.began, self.early = self.w.clock(), (0.0, 0.0)  # early: corrections of the first seconds, which tell where the trip really ended
@@ -1108,7 +1109,7 @@ class Gatherer:
         self.budget_at = now
         crab = bool(self.foe and self.foe.falls)
         view = self.edges.look(frame, here[2], self.w.tilt, self.w.far, ASIDE if self.w.locked else 0.0, screen, crab)
-        below = self.ground_below(view) if not self.whole else None  # a corrupted field has another colour
+        below = self.ground_below(view) if not self.whole and not self.odd else None  # a corrupted field has another colour
         self.lost = self.lost + 1 if below is False else 0 if below else self.lost
         out, window = [0.0, 0.0], 5.0 if now - min(self.sure_at) < 5 else 9.0 if now - min(self.sure_at) < 10 else 16.0
         if crab:  # its field looks the same all the time, and one wrong step there ends in the claws

@@ -6,7 +6,7 @@ import numpy as np
 
 from . import data as D
 from . import planters
-from .movement import Halt, has_walk
+from .movement import Halt
 
 EGGS = ["Basic", "Silver", "Gold", "Diamond", "Mythic"]  # in the order of the window
 PLACES = {"stickerprinter": "the Sticker Printer", "stickerstack": "the Sticker Stack", "nectarcondenser": "the Nectar Condenser"}
@@ -78,19 +78,13 @@ class Machines:
     def open(self, key, route, prompt, title):
         """Go to a machine and open its window. Returns the text in it."""
         e = self.e
-        for method in (None, "walk"):
-            if method and (e.w.method() == "walk" or not has_walk("gtc", route)):
-                break
-            e.at_hive = e.at_hive and not method
-            e.travel("gtc", route, method)
-            if e.wait_prompt() and re.search(prompt, e.s.prompt_text(), re.I):
-                for _ in range(2):
-                    e.press_e()
-                    hit, lines = self.seen(title)
-                    if hit:
-                        return lines
-                raise Halt("Its window did not open")
-        raise Halt("Did not get to it: its prompt did not appear")
+        e.to_pad("gtc", route, PLACES[route], lambda text: re.search(prompt, text, re.I))
+        for _ in range(2):
+            e.press_e()
+            hit, lines = self.seen(title)
+            if hit:
+                return lines
+        raise Halt("Its window did not open")
 
     def close(self):
         """Close the window the way it was opened, and go home."""
