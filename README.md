@@ -16,7 +16,7 @@ A Bee Swarm Simulator macro for Windows with AI token gathering, blooms, planter
 ## Start
 
 1. Open Bee Swarm Simulator and join a server. Mirror Macro finds your hive slot, or claims a free hive if you have none.
-2. Open `Mirror Macro.exe` and press **Install and open**. It brings everything it needs, asks for no admin rights and makes a shortcut. If you have the source folder instead, double-click `Start Macro.bat`. The first run installs what it needs and makes a `Mirror Macro` shortcut with the logo, which you can move to your desktop.
+2. Download [Mirror-Macro.exe](https://github.com/logangiacche-sketch/mirror-macro/releases/latest/download/Mirror-Macro.exe), open it and press **Install and open**. It brings everything it needs, asks for no admin rights and makes a shortcut. If you have the source folder instead, double-click `Start Macro.bat`. The first run installs what it needs and makes a `Mirror Macro` shortcut with the logo, which you can move to your desktop.
 3. Answer the quick setup: movement speed, glider and red cannon.
 4. Open a field on **Gather** and press **Try it**. If your character ends up in the middle of the field, you are ready.
 5. Press Start, or F1 in the game. F2 pauses, F3 stops, F4 hides the overlay.

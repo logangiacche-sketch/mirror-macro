@@ -19,7 +19,7 @@ import zipfile
 from pathlib import Path
 
 VERSION = "1.1.0"
-REPO = "logangiacche-sketch/mirror-macro"  # owner/name on GitHub. tools/release.py fills it in
+REPO = "logangiacche-sketch/mirror-macro"  # owner/name on GitHub
 ROOT = Path(__file__).resolve().parent.parent
 PARTS = "bssmacro", "ui", "README.md", "LICENSE.md"
 MOST = 80_000_000  # bytes. A release is about a tenth of this
