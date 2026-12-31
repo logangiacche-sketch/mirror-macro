@@ -55,7 +55,7 @@ def defaults():
                     slots=[slot], field_defaults={k: field_defaults(k) for k in D.FIELDS}),
         boost=dict(slots=[first] + [copy.deepcopy(empty) for _ in range(6)]),
         ai=dict(confidence=60, detector="builtin", onnx_path="", onnx_labels="", onnx_size=640,
-                mode="honey", bloom_colours="mine", dupes=True, dupe_height=3.5,
+                mode="honey", loot=list(D.LOOT_FIRST), bloom_colours="mine", dupes=True, dupe_height=3.5,
                 overlay=True, overlay_labels=True, overlay_ignored=False, overlay_path=True,
                 scan=True, scan_every=30, scan_idle=4, scan_return=True, idle_pattern="Stationary", **MOVING,
                 hive="mixed", hives={h: hive_defaults(h) for h in D.HIVES}),
@@ -72,7 +72,7 @@ def defaults():
         machines=dict(printer=dict(enabled=False, egg="Basic", left=5), stack=dict(enabled=False, tickets=100, every=15),
                       condenser=dict(enabled=False, keep=0, nectars={n: True for n in D.NECTARS})),
         tad=dict(enabled=False, role="main", code="", follow_start=False, alone="own"),  # two computers side by side
-        blender=dict(enabled=False, gather=True, minutes=10, buy_jelly=False, jelly_honey=100, tickets=False, ticket_max=20, ticket_for="all"),  # jelly_honey: in millions
+        blender=dict(enabled=False, gather=True, minutes=10, buy_jelly=True, jelly_honey=100, tickets=True, ticket_max=20, ticket_for="all", override=[]),  # jelly_honey: in millions
         planters=dict(enabled=False, setup_done=False, auto=True, max_planters=3, owned={k: k in ("Plastic",) for k in D.PLANTERS},
                       paper_stock=0, ticket_stock=0, festive_stock=0, sticker_stock=0,
                       nectars={k: dict(enabled=True, target=v, priority=i + 1) for i, (k, v) in enumerate(
@@ -143,6 +143,10 @@ def _clean(template, value, path=""):
         return out
     if re.fullmatch(r"bosses\..*\.tokens", path):
         return list(dict.fromkeys(t for t in value if t in D.BOSS_TOKENS)) if isinstance(value, list) else list(template)
+    if path == "ai.loot":
+        return list(dict.fromkeys(t for t in value if t in D.LOOT_FIRST)) if isinstance(value, list) else list(template)
+    if path == "blender.override":  # jobs that go before the queue
+        return [k for k in [*D.COLLECT, "bugs", "bosses"] if k in value] if isinstance(value, list) else list(template)
     if path == "planters.slots":
         rows = value[:3] if isinstance(value, list) else []
         return [_slot(t) for t in rows + [[]] * (3 - len(rows))]

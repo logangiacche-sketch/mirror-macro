@@ -51,6 +51,8 @@ Send them the link to the newest release on GitHub, or `Mirror-Macro.exe` from i
 
 **AI Gather** plays every field the same way, without shift lock. Your hive only decides which tokens go first. **Open AI Editor** has the token order, the tuning and a simulator for AI Gather and each built-in. Tokens are ranked from best to worst. Drag them to change the order. **Show more** lists the less important ones.
 
+**Loot mode:** set **Go for** to Loot and press **Choose** to pick the tokens you want and drag them into order. It leaves boosts and other abilities alone, except Token Link, which collects everything in the field. AI presets keep their own order.
+
 **Camera sweep:** AI Gather turns the camera once all the way round, about a second, to find the tokens behind it. Tuning sets how often, and whether it goes back to where it looked.
 
 **Blooms** pop once enough pollen was collected around them, and stay 20 seconds. Mirror reads the sign above a bloom, not the bloom itself: its level, and how long it stays. The level tells how much pollen it needs in that field and how many petals it has, level × 2 ÷ 5 rounded down, plus 3, up to 11. It gathers around it until it pops, learns how fast you fill one in that field, and leaves those alone that you cannot fill in time. Then it walks the shape of the petals: a triangle for 3, a square for 4, up to nearly a circle for 11. They land 3.7 tiles from the bloom, and the first one always in the same direction on the map, so it never has to look for them. A quest that asks for petals of one colour is done in a field where that colour grows, and only at blooms that have it.
@@ -132,10 +134,11 @@ The alt goes to the field the main is in, and can start and stop with it. Messag
 
 Tools, Blender. Queue what you want, such as 50 Tropical Drinks, 5 at a time. Mirror counts your supplies in the inventory, crafts the parts first, and comes back when the blender is done. It only collects what the next batch is missing: with enough for 3 of 5, it gets the supplies for 2. While the queue is on it goes before every other job: Mirror leaves the field as soon as the blender is done.
 
-- **Missing supplies** come from the Coconut, Strawberry and Blueberry Dispensers and from AI Gather in the field that drops them. Neonberries, Bitterberries, Honeysuckle, Whirligigs and Magic Beans you need to get yourself.
+- **Missing supplies** come from the Coconut, Strawberry and Blueberry Dispensers and from AI Gather in the field that drops them. There it goes straight for what the queue is short of, before any other token. Neonberries, Bitterberries, Honeysuckle, Whirligigs and Magic Beans you need to get yourself.
+- **Override tasks:** press **Choose** and click what may go before the queue, such as Beesmas machines, dispensers or bug runs. When one is ready, Mirror leaves the field, does it and carries on with the queue.
 - **You have:** if a number could not be read, type it in.
-- **Royal Jelly:** switch on buying and set the most honey it may spend. Mirror counts one million for each, the highest price, and only presses Buy when the shop shows the right amount.
-- **Tickets:** switch on speeding up and set the most tickets it may spend. One ticket finishes 10 Gumdrops or Moon Charms, or 1 of anything else, so Mirror makes those two in full tens. It reads the price on the button before it pays, and puts the next part in right away, all in one visit.
+- **Royal Jelly:** buying is on unless you switch it off. Set the most honey it may spend. Mirror counts one million for each, the highest price, and only presses Buy when the shop shows the right amount.
+- **Tickets:** speeding up is on unless you switch it off. Set the most tickets it may spend. One ticket finishes 10 Gumdrops or Moon Charms, or 1 of anything else, so Mirror makes those two in full tens. It reads the price on the button before it pays, and puts the next part in right away, all in one visit.
 - **The way to the shop** has to be shown once: press **Show Mirror the way**, and walk from the red cannon to the Royal Jelly Shop with the keyboard only.
 
 ## Train the AI

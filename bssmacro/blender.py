@@ -337,8 +337,20 @@ class Blending:
         e = self.e
         field = RAW[k][1]["field"]
         slot = dict(e.cfg()["gather"]["field_defaults"][field], mode="ai")
-        e.gather(slot, e.cfg()["blender"]["minutes"], f"{n:,} {NAMES[k]} needed for the blender", stop=lambda: "The blender is done" if self.due() else None)  # nothing goes before the queue
+        e.gather(slot, e.cfg()["blender"]["minutes"], f"{n:,} {NAMES[k]} needed for the blender", stop=self.called_away, need=self.tokens(k))  # nothing goes before the queue
         self.b["counted"] = 0.0
+
+    def called_away(self):
+        """Why to stop gathering supplies early, or None."""
+        name = self.e.override()
+        return f"{name} is ready" if name else "The blender is done" if self.due() else None
+
+    def tokens(self, k):
+        """The tokens to go for while gathering this: the supply itself, and whatever else the queue is short of.
+        What it would have to craft, such as Enzymes, can lie there ready-made. The detector calls that other items."""
+        steps, lack, _ = plan(self.b)
+        parts = {p for q in self.b["queue"] if left(q) for p in _parts(q["item"])}
+        return {i if i in D.TOKENS else "unknown" for i in {k, *lack, *(i for i, _ in steps if i in parts)}}
 
     def count(self):
         """Read how many of each supply you have from the inventory."""

@@ -454,6 +454,8 @@ HOTBAR_ITEMS = ["Sprinkler", "Glitter", "Field Dice", "Smooth Dice", "Loaded Dic
 
 
 LOOT = [k for k, v in TOKENS.items() if v[1] == "loot"]
+# loot mode: what can be picked, and the order to begin with. Token Link is the only ability in it, since it brings in the rest
+LOOT_FIRST = ["token_link", "ticket", "present", "royal_jelly", "snowflake", "gumdrops", "unknown", "pineapple", "strawberry", "blueberry", "sunflower_seed", "treat", "honey"]
 # groups older settings used for loot after a fight
 OLD_LOOT = {"Treats": ["treat", "sunflower_seed"], "Berries": ["blueberry", "strawberry", "pineapple"], "Gumdrops": ["gumdrops"], "Tickets": ["ticket"],
             "Royal Jelly": ["royal_jelly"], "Honey": ["honey"], "Presents": ["present"], "Snowflakes": ["snowflake"], "Other items": ["unknown"]}
@@ -473,4 +475,4 @@ def public():
                 hotbar=HOTBAR_ITEMS, presets={k: dict(name=v["name"], field=v["field"], about=v["about"]) for k, v in PRESETS.items()}, hives={k: dict(name=v["name"], about=v["about"], rank=v["rank"].split(), tokens={t: dict(enabled=on, priority=pr) for t, (on, pr) in hive_tokens(k).items()}) for k, v in HIVES.items()},
                 ranks={k: dict(name=n, tokens=t.split()) for k, (n, t) in RANKS.items()},
                 bosses={k: dict(level=v["level"], respawn=v["respawn"], place=v["place"], minutes=v["minutes"], hourly=v.get("hourly", False), keeps=v.get("keeps", False), fight=v["fight"], drops=v.get("drops", True)) for k, v in BOSSES.items()},
-                amulets=list(AMULETS), eggs=["Basic", "Silver", "Gold", "Diamond", "Mythic"], boss_tokens=BOSS_TOKENS)
+                amulets=list(AMULETS), eggs=["Basic", "Silver", "Gold", "Diamond", "Mythic"], boss_tokens=BOSS_TOKENS, loot_tokens=LOOT_FIRST)

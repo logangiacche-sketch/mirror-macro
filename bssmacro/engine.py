@@ -459,10 +459,33 @@ class Engine:
             self.say("warn", f"{D.COLLECT[key]['name']} skipped", f"It can only be reached by gliding, and you do not have {lack}. You can change that under Settings", hook=True)
         return True
 
+    def override(self):
+        """The name of a job that is due and that you let go before the blender queue, or None."""
+        c = self.cfg()
+        picked = c["blender"]["override"]
+        gap = self.now() - max(self.store.last(k) for k in ("blue_booster", "red_booster", "mountain_booster"))
+        for k in picked:
+            if k == "bugs":
+                name = next((m for m, _ in self.due_mobs()), None)
+            elif k == "bosses":
+                name = next((b for b in D.BOSSES if self.boss_due(b)), None)
+            else:
+                item = D.COLLECT[k]
+                on = c["collect"]["items"][k]["enabled"] and self.ready(k, item["cooldown"]) and not self.no_glider(k)
+                name = item["name"] if on and (item["group"] != "booster" or gap >= c["collect"]["booster_gap"] * 60) else None
+            if name:
+                return name
+        return None
+
     def next_job(self):
         jobs, c = self.jobs(), self.cfg()["corrupt"]
-        self.for_blender = bool(jobs["blender"])
-        if jobs["blender"]:  # while it is on, the queue goes before everything else
+        self.for_blender = bool(jobs["blender"])  # and what goes before it is not broken off either
+        if jobs["blender"]:  # while it is on, the queue goes before everything else, except for what you picked
+            picked = self.cfg()["blender"]["override"]
+            for g in self.cfg()["priorities"]:
+                for job in jobs[g]:
+                    if {"mob": "bugs", "boss": "bosses"}.get(job[0].split(":")[0], job[0]) in picked:
+                        return job
             return jobs["blender"][0]
         if jobs["corrupt"] and c["interrupt"]:  # a corrupted field does not wait for anything
             return jobs["corrupt"][0]
@@ -1014,8 +1037,8 @@ class Engine:
         elif away > 50:
             self.w.go_to(*spot(50))
 
-    def gather(self, slot, minutes=None, reason=None, stop=lambda: None, dupes=False, petals=None, goo=False, here=False, look=None):
-        """dupes: in a corrupted field. Every ability token is collected, since that is what makes duped ones appear.
+    def gather(self, slot, minutes=None, reason=None, stop=lambda: None, dupes=False, petals=None, goo=False, here=False, look=None, need=()):
+        """need: tokens this trip is for, which go before everything else. dupes: in a corrupted field. Every ability token is collected, since that is what makes duped ones appear.
         here: it already stands in the field. look: called now and then with nothing held, and says why to leave, or None."""
         c = self.cfg()
         gset, limit = c["gather"], minutes or slot["minutes"]
@@ -1035,7 +1058,7 @@ class Engine:
         if self.placed:  # then it can use nearly all of it
             half = [(n / 2 - 1.2) / D.FLOWER for n in D.FLOWERS[slot["field"]]]
         flower = a["tokens"]["bloom"]
-        blooms = use_ai and not dupes and (a["blooms"] or a["mode"] == "honey" and flower["enabled"])
+        blooms = use_ai and not dupes and not need and (a["blooms"] or a["mode"] == "honey" and flower["enabled"])
         strokes = patterns.build(c["ai"]["idle_pattern"] if use_ai else slot["pattern"], slot["length"], slot["width"],
                                  slot["reps"], slot["invert_lr"], slot["invert_fb"])
         if use_ai:
@@ -1044,6 +1067,7 @@ class Engine:
             self.w.look(facing[0], self.w.pitch)
             self.w.shift_lock(True)
         self.ai.begin(half, tuple(home), facing, dupes, use_ai and not dupes and not petals, preset, line_box(fixed, slot["field"]), slot["field"])
+        self.ai.policy.need = frozenset(need)
         self.fence_off(slot["field"])
         self.ai.own = list(self.sprinkled)
         bar_at = 0.0
@@ -2193,7 +2217,7 @@ class Engine:
                 text = {"petals": f"{petals} bloom petals in {field}", "goo": f"goo in {field}", "rage": f"rage tokens in {field}"}.get(kind, f"gather {field}")
                 tries = giver, st["name"], kind, what
                 return named(text, lambda f=field, k=kind, p=petals, t=tries: (self.quest_tries.update({t: self.quest_tries.get(t, 0) + 1}),
-                                                                              self.quest_gather(giver, f, petals=p, goo=k == "goo")))
+                                                                              self.quest_gather(giver, f, petals=p, goo=k == "goo", need=("rage",) if k == "rage" else ())))
         if self.now() - st["at"] > 900:  # other jobs may have finished it by now
             return giver, f"Check {who} quest", self.check_quests
         return None
@@ -2228,7 +2252,7 @@ class Engine:
             if name == self.quests[g]["name"]:  # one that could not be read keeps what it had
                 self.quests[g].update(rows=rows, at=self.now(), fresh=False)
 
-    def quest_gather(self, giver, field, petals=None, goo=False, here=False):
+    def quest_gather(self, giver, field, petals=None, goo=False, here=False, need=()):
         """Gather for a quest. Now and then it looks in the quest log, and leaves once this field has nothing more to give."""
         slot = dict(self.cfg()["gather"]["field_defaults"][field], mode="ai")
         color = D.FIELDS[field]["color"]
@@ -2261,7 +2285,7 @@ class Engine:
             return f"The quest has enough from {field}" if self.quest_read else None
         self.gathering_for = giver
         try:
-            self.gather(slot, QUEST_MINUTES, f"{D.QUESTS[giver]['name']} quest", stop=self.urgent, petals=petals, goo=goo, here=here,
+            self.gather(slot, QUEST_MINUTES, f"{D.QUESTS[giver]['name']} quest", stop=self.urgent, petals=petals, goo=goo, here=here, need=need,
                         look=None if petals or goo else look)
         finally:
             self.gathering_for = None

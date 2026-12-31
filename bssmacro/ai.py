@@ -81,14 +81,15 @@ class Model:
 # how normal AI Gather plays, whatever the hive. Presets change parts of this. face: it keeps facing what the tool should hit.
 # pull: how much balloons and bubbles in front count against tokens, bubbles: worth of walking through one, away: how far into
 # the corner, swap: seconds before it looks the other way, smile: worth of a smiley, blooms: from one bloom to the next.
-PLAIN = dict(face=False, pull=30, bubbles=0, away=90, swap=0, targets="all", marks=False, flames=False, smile=0, blooms=False)
+PLAIN = dict(picked=False, face=False, pull=30, bubbles=0, away=90, swap=0, targets="all", marks=False, flames=False, smile=0, blooms=False)
 
 
 ORDER = {h: {k: dict(enabled=on, priority=pr) for k, (on, pr) in D.hive_tokens(h).items()} for h in D.HIVES}  # what presets go by
 
 
-def style(cfg, preset=None):
-    """The AI settings with the token order of the hive laid over them, and what a preset fixes on top of that."""
+def style(cfg, preset=None, loot=True):
+    """The AI settings with the token order of the hive laid over them, and what a preset fixes on top of that.
+    loot: in loot mode the tokens picked for it take the place of that order, and nothing else is worth a step."""
     a = cfg()["ai"]
     out = {**a, **PLAIN, **a["hives"][a["hive"]]}
     p = D.PRESETS.get(preset)
@@ -96,6 +97,10 @@ def style(cfg, preset=None):
         out.update(p["play"], face=p["kind"] in ("corner", "line"))
         if p["hive"]:
             out.update(hive=p["hive"], tokens=ORDER[p["hive"]])
+    elif loot and a["mode"] == "loot":
+        last = max(1, len(a["loot"]) - 1)
+        out.update(picked=True, tokens={**{k: dict(enabled=False, priority=0.0) for k in out["tokens"]},
+                                        **{k: dict(enabled=True, priority=10 - 8 * i / last) for i, k in enumerate(a["loot"])}})
     return out
 
 
@@ -670,6 +675,7 @@ class Policy:
         self.dupes_first = False  # in a corrupted field nothing is worth more than a duped token
         self.only = None  # {token: priority} during a boss fight: nothing else is worth a step
         self.pace, self.trip, self.inside = 7.25, [], lambda d: True  # tiles a second, the tokens of the best trip in order, whether one may be reached
+        self.need = frozenset()  # what this trip is for, such as supplies for the blender: always before anything else
         self.preset = None  # the built-in way to play that is used
         self.storm = None  # what a storm the macro itself just started drops: worth more than any other loot until it is over
         self.floor = 0.0  # tokens that bring less than this per second of walking are left for what is in front
@@ -686,14 +692,23 @@ class Policy:
             return d.x, d.y + d.h * (1.7 if "balloon" in d.label else 0.4)
         return d.x, d.y + d.h * (0 if d.duped else 0.8 if d.label == "precise_mark" else 0.45)  # a duped one is placed by its height
 
+    def style(self, loot, dupes_only):
+        """Loot mode is for normal gathering. Looting a mob has its own list, and in a corrupted field every ability counts."""
+        return style(self.cfg, self.preset, not (loot or dupes_only or self.dupes_first))
+
+    def needs(self, d):
+        return d.label in self.need and not d.duped
+
     def wants(self, d, loot=False, dupes_only=False):
-        a = style(self.cfg, self.preset)
+        a = self.style(loot, dupes_only)
+        if self.needs(d):
+            return True
         if self.only is not None and not loot and not dupes_only:
             return not d.duped and d.label in self.only
         if d.label in THINGS:
             return d.label in self.extra
         if d.duped:
-            return a["dupes"] or dupes_only
+            return dupes_only or a["dupes"] and (not a["picked"] or a["tokens"].get(d.label, {}).get("enabled", False))
         if isinstance(loot, (set, frozenset)):  # an exact list, such as the loot groups for mobs
             return d.label in loot
         if loot and d.label == self.storm:
@@ -707,7 +722,7 @@ class Policy:
     def rank(self, dets, size, loot=False, dupes_only=False, blocked=()):
         """The tokens worth walking to, best first. Each is worth the best trip that starts with it: what lies on the way
         counts, and everything counts for less the later it gets there, since tokens disappear and others are quicker."""
-        a = style(self.cfg, self.preset)
+        a = self.style(loot, dupes_only)
         good = []
         for d in dets:
             if d.rel is None:
@@ -722,13 +737,15 @@ class Policy:
             pr = self.only.get(d.label, 5) if self.only is not None else self.extra.get(d.label) or (60 if d.label == "smile" and self.dupes_first else a["smile"] * (1.25 if d.duped else 1) if d.label == "smile" and a["smile"] else 30 if d.duped and self.dupes_first else a["dupe_priority"] * 2.5 if d.duped else a["tokens"][d.label]["priority"])
             if pr == 10:  # the very first one, Token Link, brings in all the others
                 pr += 8
-            if (loot or a["mode"] == "loot") and TOKENS.get(d.label, ("", ""))[1] == "loot":
+            if (loot or a["mode"] == "loot" and not a["picked"]) and TOKENS.get(d.label, ("", ""))[1] == "loot":
                 pr += 6
             if loot and d.label == self.storm:
                 pr = 22
             if loot and d.label == "token_link":  # one of these picks up all the rest
                 pr = 24
-            if self.floor and not loot and (1 + pr) / (0.5 + far / 8) < self.floor and d.label not in THINGS:
+            if self.needs(d):
+                pr = max(pr, 20)
+            elif self.floor and not loot and (1 + pr) / (0.5 + far / 8) < self.floor and d.label not in THINGS:
                 d.wanted = False
                 continue
             d.gain = (1 + pr) * (0.6 + 0.4 * d.conf)
@@ -738,7 +755,8 @@ class Policy:
         stay = lambda d: 1.1 if d.duped else 0.0
         for d in good:
             d.score = d.gain * math.exp(-(need((0, 0), d) + stay(d)) / fade)
-        good.sort(key=lambda d: -d.score)
+        order = lambda d: (not self.needs(d), -d.score)
+        good.sort(key=order)
         near, self.trip = good[:7], []
 
         def on(p, t, left, deep, last=None):
@@ -759,9 +777,11 @@ class Policy:
             trips.append((d.score + more, (d, *rest)))
         for v, trip in trips:
             trip[0].score = v
-        good.sort(key=lambda d: -d.score)
+        good.sort(key=order)
         if good:
             self.trip = next((list(trip) for _, trip in trips if trip[0] is good[0]), [good[0]])
+            if self.needs(good[0]):  # and then straight on to the next one of those
+                self.trip = [d for d in self.trip if self.needs(d)]
         return good
 
 
@@ -1081,6 +1101,7 @@ class Gatherer:
         self.field, self.tended = field, self.w.clock()
         self.goal_bloom, self.stood, self.came, self.start = None, {}, None, home
         self.foe = self.policy.only = None
+        self.policy.need = frozenset()
         self.petals = []
         now = self.w.clock()
         self.track, self.blocked, self.target, self.near_since = Tracker(), {}, None, None
@@ -2084,7 +2105,8 @@ class Gatherer:
             self.last_found = now
             best = ranked[0]
             # only switch targets for something clearly better, otherwise we zig-zag
-            if cur is None or (best.id != cur.id and best.score > cur.score * 1.2 and self.near_since is None):
+            sooner = cur is not None and self.policy.needs(best) and not self.policy.needs(cur)  # drop everything for what this trip is for
+            if cur is None or sooner or (best.id != cur.id and best.score > cur.score * 1.2 and self.near_since is None):
                 cur = best
                 self.chase(best, now)
             self.target = cur

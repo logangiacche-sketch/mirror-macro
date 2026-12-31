@@ -257,11 +257,20 @@ function gatherSettings() {
     ["defaults", "Field defaults", () => h("section.card.fieldcard", {}, h("div.slot", {}, fieldPick("Field", F, v => { S.extra.deffield = v; draw(); return v; }), h("span.note", {}, "Used when you add this field")),
       editor(`gather.field_defaults.${F}`, [btn("Back to original", () => act(async () => { const v = await api("field_default_reset", F); put("gather.field_defaults", v); draw(); }, "Reset"))]))]]);
 }
+/** What loot mode goes for, best first. */
+function lootTokens() {
+  const p = "ai.loot", T = S.data.tokens, on = [...at(p)], pic = k => art("tok" + k), set = async (l, redo) => { await save(p, l, true); on.splice(0, 99, ...l); redo(); };
+  return sheet("Loot mode tokens", redo => [h("p.note", {}, "Click what you want. Boosts and other abilities are left alone. Token Link collects everything in the field."),
+    grid(S.data.loot_tokens, k => on.includes(k), k => set(on.includes(k) ? on.filter(x => x !== k) : [...on, k], redo), { pic, name: k => T[k].name }),
+    h("p.note", {}, "The top one goes first, unless a lower one is much closer. Drag to sort."),
+    on.length ? sortable(on, k => h("div.job", {}, h("span.num", {}, on.indexOf(k) + 1), pic(k), h("b", {}, T[k].name)), l => set(l, redo), "lines") : h("p.note", {}, "None picked: it stays at the sprinkler.")]);
+}
 function aiPage() {
   const a = cfg().ai, slots = cfg().gather.slots, honey = a.mode === "honey";
   return [h("section.card.tight.hero", {}, eye(), h("div.txt", {}, h("b", {}, "AI Gather"), h("span", {}, "Sees tokens and walks to them")), h("input.sw", { type: "checkbox", role: "switch", "aria-label": "AI Gather in every field", checked: slots.length > 0 && slots.every(s => s.mode !== "pattern"), onchange: e => save("gather.slots", slots.map(s => ({ ...s, mode: !e.target.checked ? "pattern" : s.mode === "pattern" ? "ai" : s.mode })), true) })),
     h("section.card.hivecard", {}, h("div.row", {}, h("div.txt", {}, h("b", {}, "My hive is"), h("span", {}, "Only decides which tokens go first")), hiveSeg()), h("button.row.toeditor", { onclick: () => openEditor() }, h("div.txt", {}, h("b", {}, "Open AI Editor"), h("span", {}, "Tokens, tuning and a simulator")), chev())),
-    card(segment("ai.mode", "Go for", [["honey", "Honey"], ["loot", "Loot"]], { hint: honey ? "Ability tokens, duped tokens and blooms" : "Items first: treats, berries, tickets and more" }),
+    card(segment("ai.mode", "Go for", [["honey", "Honey"], ["loot", "Loot"]], { redraw: true, hint: honey ? "Ability tokens, duped tokens and blooms" : "Only the tokens you pick, no boosts" }),
+      !honey && row("Tokens to go for", a.loot.length ? a.loot.slice(0, 3).map(k => S.data.tokens[k].name).join(", ") + (a.loot.length > 3 ? ` and ${a.loot.length - 3} more` : "") : "None", btn("Choose", lootTokens, "", { "data-key": "loottok" })),
       toggle("ai.dupes", "Duped tokens", { redraw: true, help: "Tokens copied by a Digital Bee. They have a ring around them that fills up, and only count if you stand under them until it closes." }), toggle("ai.scan", "Camera sweep", { redraw: true, hint: "One quick look all the way round" }),
       choose("ai.idle_pattern", "With nothing in sight", [["Stationary", "Go back to the sprinkler"], ...Object.keys(S.patterns).filter(k => k !== "Stationary").map(k => [k, `Walk ${k}`])], { help: "Whatever you pick, it never leaves the field." }), toggle("ai.overlay", "Show what it sees", { redraw: true, hint: "Boxes drawn over the game" })),
     card(slider("capture.fps", "Checks a second", { hint: "How often it looks at the screen", help: "More reacts faster and uses more of your processor. If the computer cannot keep up, it checks as often as it can." }))];
@@ -554,6 +563,24 @@ const blend = (...a) => act(async () => { S.status.blend = await api("blend", ..
 const smallNum = (label, value, key, onset, max = 9999) => h("input.numbox", { type: "number", min: 0, max, value, "aria-label": label, "data-key": key, onchange: e => onset(Math.max(0, Math.min(max, Math.round(+e.target.value || 0)))) });
 /** Redraws part of the page when what it shows changes, but never while you type in it. */
 const fresh = (cls, pick, fn) => { let was = null; return live(h(cls), (s, el) => { const v = JSON.stringify(pick(s)); if (v === was || el.contains(document.activeElement) && document.activeElement.tagName === "INPUT") return; was = v; el.replaceChildren(...[fn(s.blend, s)].flat(9).filter(Boolean)); }); };
+/** What goes before the blender queue. Only what is on in Collect, unless you ask for the rest. */
+const OVER = () => ({ ...Object.fromEntries(Object.entries(S.data.collect).map(([k, v]) => [k, v.name])), bugs: "Bug runs", bosses: "Bosses" });
+const overOn = k => k === "bugs" ? Object.values(cfg().bugs.mobs).some(m => Object.values(m.fields).some(Boolean)) : k === "bosses" ? Object.values(cfg().bosses).some(b => b.enabled) : cfg().collect.items[k].enabled;
+function overrides() {
+  const names = OVER(), pic = k => k === "bugs" ? art("ladybug") : k === "bosses" ? art("stinger") : art((PIC[k] || k).replaceAll("_", "")), list = () => cfg().blender.override;
+  const flip = async (k, redo) => {
+    const on = list().includes(k) && overOn(k);
+    if (!on && !overOn(k)) {
+      if (k === "bugs" || k === "bosses") return toast(`Pick the ${k} you want in Collect first.`, true);
+      await save(`collect.items.${k}.enabled`, true);
+    }
+    await save("blender.override", on ? list().filter(x => x !== k) : [...new Set([...list(), k])], true); redo(); };
+  let all = false;
+  return sheet("Override tasks", redo => { const keys = Object.keys(names), shown = keys.filter(k => all || overOn(k));
+    return [h("p.note", {}, all ? "Everything there is. Clicking one that is off also turns it on in Collect." : "These are on in Collect. Click the ones that may interrupt the blender queue when they are ready."),
+      grid(shown, k => list().includes(k) && overOn(k), k => flip(k, redo), { pic, name: k => names[k] }),
+      h("div.acts", {}, btn(all ? "Show fewer" : `Show ${keys.length - shown.length} more`, () => { all = !all; redo(); }, "bare", { "data-key": "moreover" }))]; });
+}
 function blenderPage() {
   const c = cfg().blender, N = S.extra.blend ||= { item: "tropical_drink", amount: 50, batch: 5 }, pic = k => art(k.replaceAll("_", ""));
   const add = () => blend("add", N.item, N.amount, N.batch);
@@ -564,6 +591,7 @@ function blenderPage() {
       b.queue.length ? card(sortable(b.queue, (q, i) => h("div.job", {}, h("span.num", {}, i + 1), art(q.pic), h("div.txt", {}, h("b", {}, q.name), h("div.prog", {}, h("i", { style: `width:${Math.min(100, q.made / q.amount * 100)}%` })), h("span", {}, q.made >= q.amount ? `All ${q.amount} done` : `${q.made} of ${q.amount} done`)),
         h("label.mini2", {}, "Amount", smallNum(`Amount of ${q.name}`, q.amount, "ba" + i, v => blend("change", i, "amount", v))), h("label.mini2", {}, "At a time", smallNum(`${q.name} at a time`, q.batch, "bb" + i, v => blend("change", i, "batch", v), 100)), icoBtn("bin", `Remove ${q.name}`, () => blend("remove", i))), (l, a, z) => blend("move", a, z), "lines")) : h("p.note", {}, "Nothing queued yet. Pick something above and press Add."),
       b.making && card(row(`Blending ${b.making.n} ${b.making.name}`, b.making.until > s.now ? `Done in ${dur(Math.ceil((b.making.until - s.now) / 60) * 60)}` : "Done. Picked up on the next visit"))]),
+    card((() => { const on = c.override.filter(overOn).map(k => OVER()[k]); return row("Override tasks", on.length ? on.slice(0, 3).join(", ") + (on.length > 3 ? ` and ${on.length - 3} more go before the queue` : on.length > 1 ? " go before the queue" : " goes before the queue") : "Nothing interrupts the queue", btn("Choose", overrides, "", { "data-key": "overrides" })); })()),
     fresh("div.bqueue", s => [s.blend.rows, s.blend.note, s.blend.crafts, s.blend.short], b => b.rows.length ? [h("div.headline", {}, h("h2", {}, "Supplies for the whole queue"), btn("Count again", () => blend("recount").then(() => toast("Counted on the next visit to the hive")), "bare")), b.note && h("p.note.warn", {}, b.note), h("p.note", {}, b.short.length ? `The next batch still needs ${b.short.map(x => `${x.n.toLocaleString()} ${x.name}`).join(", ")}.` : "Everything for the next batch is there."),
       card(h("div.supply.top", {}, h("span", {}), h("span", {}, "Needed"), h("span", {}, "You have")), b.rows.map(r => h("div.supply", {}, art(r.pic), h("div.txt", {}, h("b", {}, r.name), h("span", { class: r.lack ? "warn" : "" }, r.lack ? `${r.lack.toLocaleString()} missing. ${r.how}` : r.craft ? `${r.craft.toLocaleString()} to craft` : "Enough")), h("span.val", {}, r.need.toLocaleString()), smallNum(`${r.name} you have`, r.have, "bs" + r.key, v => blend("stock", r.key, v), 1e9)))),
       h("p.note", {}, `${b.crafts.toLocaleString()} crafts, parts included: ${dur(b.seconds)} of blending while you are in the game.`)] : []),
@@ -578,7 +606,7 @@ function blenderPage() {
       fresh("div", s => [s.blend.spent, s.blend.jelly_cost, s.blend.way], b => [row(`${big(b.spent)} of ${big(cfg().blender.jelly_honey * 1e6)} spent`, b.jelly_cost ? `What is missing costs up to ${big(b.jelly_cost)}` : "None missing", btn("Start over", () => blend("spent"), "", { disabled: !b.spent })),
         row(["The way to the shop", help("Mirror goes to the red cannon. Then you walk to the Royal Jelly Shop once, with W A S D, Space and the , and . keys, and press E there. Do not turn the camera with the mouse. From then on Mirror walks there by itself.")], b.way ? "Mirror knows it" : "Show it once, or nothing is bought", btn(b.way ? "Show it again" : "Show Mirror the way", () => act(() => api("test", "jelly_way"), "Going to the cannon. Then it is your turn."), b.way ? "" : "main"))])]),
     h("h2", {}, "Collecting"),
-    card(toggle("blender.gather", "Collect missing supplies", { redraw: true, hint: "Dispensers, and AI Gather in the field that drops them" }), c.gather && number("blender.minutes", "Minutes in a field", "min", { hint: "Then it counts again" }), row("Priority", "The queue goes before every other job while it is on", h("span.unit", {}, "1, first"))),
+    card(toggle("blender.gather", "Collect missing supplies", { redraw: true, hint: "Dispensers, and AI Gather in the field that drops them" }), c.gather && number("blender.minutes", "Minutes in a field", "min", { hint: "Then it counts again" }), row("Priority", "The queue goes before every other job, except for your override tasks", h("span.unit", {}, "1, first"))),
     h("div.acts", {}, btn("Try the route", () => test("blender"))), h("p.note", {}, "Goes to the blender and opens it once. Nothing is put in or taken out.")];
 }
 
