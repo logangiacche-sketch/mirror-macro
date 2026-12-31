@@ -53,6 +53,20 @@ def dress_window(name="Mirror Macro"):
 WIDEST, TALLEST = 1000, 1100  # beyond this there is only empty space to show
 
 
+WIDE, TALL = 900, 740  # how it opens
+NARROWEST, LOWEST = 800, 640  # every page still fits in this
+
+
+def fits(w, h):
+    """This size, or less when the screen has no room for it. Counted in the units the window is made in, which grow with the display scale."""
+    import ctypes
+    from ctypes import wintypes
+    area = wintypes.RECT()
+    ctypes.windll.user32.SystemParametersInfoW(0x30, 0, ctypes.byref(area), 0)  # the screen without the taskbar
+    k = ctypes.windll.user32.GetDpiForSystem() / 96
+    return min(w, int((area.right - area.left) / k)), min(h, int((area.bottom - area.top) / k))
+
+
 def limit_window(win):
     """The window can be dragged no bigger than its contents."""
     try:
@@ -99,8 +113,9 @@ def app():
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("MirrorMacro.App")  # its own taskbar button, not Python's
     api = Api()
     a = api._store.data["appearance"]
-    win = webview.create_window("Mirror Macro", str(UI / "index.html"), js_api=Bridge(api), width=780, height=600,
-                                min_size=(660, 480), background_color="#17181c", on_top=a["on_top"])
+    opens = fits(WIDE, TALL)
+    win = webview.create_window("Mirror Macro", str(UI / "index.html"), js_api=Bridge(api), width=opens[0], height=opens[1],
+                                min_size=(min(NARROWEST, opens[0]), min(LOWEST, opens[1])), background_color="#17181c", on_top=a["on_top"])
     api._window = win
     win.events.shown += lambda: dress_window()
     win.events.shown += lambda: limit_window(win)

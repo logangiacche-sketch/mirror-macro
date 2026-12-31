@@ -101,12 +101,6 @@ def settle(cfg, state):
     return used
 
 
-def slot_free(cfg, state):
-    """The first slot with nothing in it, now or later, so a bonus item can grow there. None when there is none."""
-    used = settle(cfg, state)
-    return next((i for i, s in enumerate(cfg["planters"]["slots"]) if not s and i not in used), None)
-
-
 def bonus_open(cfg, way):
     """The fields it may grow in at each step, or None when a step has none left."""
     steps = [[f for f in s if not cfg["planters"]["protected"][f]] for s in way["steps"]]
@@ -117,7 +111,7 @@ def bonus_ways(cfg, state, now):
     """[(way, step, when)] for the bonuses you ticked and have a planter for, best first. when is the time it can pay again.
     A row of fields that has begun comes first, then the ones you put first, and what can always grow comes last."""
     pc, out = cfg["planters"], []
-    if not pc["loot_schedule"] or not (pc["auto"] or slot_free(cfg, state) is not None):
+    if not pc["loot_schedule"] or not pc["auto"]:  # your own plan is only what you put in it
         return out
     for i, (k, way) in enumerate(D.BONUS_WAYS.items()):
         mine = pc["bonus"][k]
@@ -137,7 +131,7 @@ def bonus_status(cfg, state, now):
 
 
 def choose_bonus(cfg, state, now, used, ready):
-    """One bonus grows at a time, so the other places stay free for nectar or your own plan."""
+    """One bonus grows at a time, so the other places stay free for nectar."""
     if any(p.get("bonus") for p in state["planters"]):
         return None
     pc = cfg["planters"]
@@ -149,7 +143,7 @@ def choose_bonus(cfg, state, now, used, ready):
             continue
         f = min(fields, key=lambda f: (not pc["fields"][f], grow_seconds(pot, f, state, now)))
         n = len(way["steps"])
-        return dict(planter=pot, field=f, nectar=D.FIELDS[f]["nectar"], bonus=k, **({} if pc["auto"] else dict(track=slot_free(cfg, state))),
+        return dict(planter=pot, field=f, nectar=D.FIELDS[f]["nectar"], bonus=k,
                     why=f"For {D.BONUS_ITEMS[way['item']]['name']}" + (f", step {step + 1} of {n}" if n > 1 else ""))
     return None
 
@@ -159,10 +153,8 @@ def stuck(cfg, b):
     pc = cfg["planters"]
     if pc["protected"][b["field"]]:
         return f"{b['field']} is set to be left alone"
-    if not pc["owned"][b["planter"]]:
-        return "This planter is not ticked under Settings"
-    if b["planter"] in STOCK and pc[STOCK[b["planter"]]] <= 0:
-        return "You have none of these left"
+    if b.get("missing"):
+        return "It was not in your inventory"
     return ""
 
 
@@ -195,7 +187,7 @@ def choose(cfg, state, now):
     used = {p["field"] for p in state["planters"]} | {f for f, on in pc["protected"].items() if on}
     ready = usable(cfg, state)
     if not pc["auto"]:
-        return choose_slot(cfg, state) or choose_bonus(cfg, state, now, used, ready)
+        return choose_slot(cfg, state)
     extra = choose_bonus(cfg, state, now, used, ready)
     if extra:
         return extra

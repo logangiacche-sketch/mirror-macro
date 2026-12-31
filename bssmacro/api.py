@@ -117,6 +117,8 @@ class Api(Calls):
                     raise ValueError("This one was just planted.")
                 if action == "hours":
                     b["hours"] = args[1]
+                elif action == "again":  # it was not in the inventory, and now it is
+                    b["missing"] = False
                 elif action == "remove":
                     slots = planters.without(slots, args[0])
                 elif action == "move":  # to a slot, before the one with that id or at the end

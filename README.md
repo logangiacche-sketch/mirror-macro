@@ -6,10 +6,10 @@ A Bee Swarm Simulator macro for Windows with AI token gathering, blooms, planter
 | --- | --- |
 | Gather | Fields, hotbar boosts, settings, and AI Gather with the AI Editor |
 | Collect | Dispensers, bug runs, bosses (beta), boosters, Memory Match, Beesmas, Honeystorm, and the Sticker Printer, Sticker Stack and Nectar Condenser |
-| Planters | Three slots, filled by Mirror or by you: drag planters onto the schedule, and each one is planted once. Every item a planter is guaranteed to give, and their settings |
+| Planters | Three slots. **Automatic** picks for the nectar and guaranteed bonus items you want. In **Manual**, press Add track, pick any planter and its field, and it is planted once |
 | Quests | Polar Bear, Bucko Bee and Riley Bee |
 | Tools | The blender queue, Tad sync for a second computer, and collecting duped ability tokens for the Glitched Drive |
-| Reports | Live numbers, everything that happened, and Discord with a live feed |
+| Reports | Live numbers, the items you gained and used, how far the blender queue is, everything that happened, and Discord with a live feed |
 
 **Using macros is at your own risk.** The macro only looks at the screen and presses keys. It does not read or change the game's memory.
 
@@ -152,6 +152,10 @@ The model only learns from things it sees in the same place in several pictures.
 ## Discord
 
 Paste a webhook link on Reports, Discord, and updates are on. The live feed is one message whose picture changes about once a second. Discord does not let webhooks send video and slows them down when it is busy. The feed moves itself below newer messages. It shows your whole screen to everyone in that channel.
+
+## Items
+
+While your bees make honey at the hive, Mirror looks through your inventory one page at a time and compares it with what you had at Start. Reports, Overview shows what you gained and used, and so do the Discord reports. It never leaves a field for this and stops as soon as the backpack is empty; the next visit goes on from there. The game window has to be at least 1060 wide. Planters are not counted. Switch it off with Track my items.
 
 ## If something is off
 

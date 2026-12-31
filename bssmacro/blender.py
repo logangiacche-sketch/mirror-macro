@@ -317,7 +317,18 @@ class Blending:
         if not e.at_hive:
             e.reset()
         want = {k for q in b["queue"] for k in _parts(q["item"])}
-        got, seen = self.read_stock(want)
+        self.take_stock(want, *self.read_stock(want))
+        e.say("info", "Counted blender supplies", ", ".join(f"{b['stock'].get(k, 0):,} {NAMES[k]}" for k in sorted(want))[:300])
+
+    def heard(self, names, seen):
+        """The whole inventory was just read while making honey: {name: amount}, and every name in it."""
+        b = self.b
+        want = {k for q in b["queue"] for k in _parts(q["item"])}
+        if self.e.cfg()["blender"]["enabled"] and want and all(NAMES[k] in names or NAMES[k] not in seen for k in want):
+            self.take_stock(want, {k: names[NAMES[k]] for k in want if NAMES[k] in names}, {k for k in want if NAMES[k] in seen})
+
+    def take_stock(self, want, got, seen):
+        e, b = self.e, self.b
         for k in want:
             if k in got:
                 b["stock"][k] = got[k]
@@ -329,7 +340,6 @@ class Blending:
         blind = sorted(NAMES[k] for k in seen if k not in got)
         b["counted"], b["note"] = e.now(), f"Could not read how many you have of: {', '.join(blind)}. Type it in." if blind else ""
         e.store.save_state()
-        e.say("info", "Counted blender supplies", ", ".join(f"{b['stock'].get(k, 0):,} {NAMES[k]}" for k in sorted(want))[:300])
 
     def read_stock(self, want):
         """Go down the inventory once: ({item: amount}, items that are in it)."""
@@ -439,7 +449,7 @@ class Blending:
             e.w.rest(0.8)
         m = finished(b, e.now())  # with nothing left in it, it was already taken out by hand
         if m:
-            e.stats.add("collected", m["n"], NAMES[m["item"]])
+            e.stats.add("blended", m["n"], NAMES[m["item"]])
             e.say("good", f"Blended {m['n']} {NAMES[m['item']]}", self.progress(), hook=True, pic=art(m["item"]))
         craft = next_craft(b, e.now(), self.can)
         if craft:
@@ -450,6 +460,10 @@ class Blending:
     def leave(self):
         self.e.store.save_state()
         self.e.reset()
+
+    def goals(self):
+        """[(item, made, how many you want)] for the reports."""
+        return [(NAMES[q["item"]], q["made"], q["amount"]) for q in self.b["queue"]]
 
     def progress(self):
         return ", ".join(f"{q['made']} of {q['amount']} {NAMES[q['item']]}" for q in self.b["queue"][:4])

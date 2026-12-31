@@ -69,6 +69,14 @@ def read_amount(a, y):
     return int(m[1] or m[2]) if m else None
 
 
+def same_page(a, b):
+    """Whether two pictures of the inventory show the same part of it. Only the dark letters count: the game moves behind and below the list."""
+    if a is None or b is None or a.shape != b.shape:
+        return False
+    ink = [p[:-90, 98:300].max(axis=2) < 75 for p in (a, b)]
+    return bool((ink[0] ^ ink[1]).sum() < 0.12 * max(200, (ink[0] | ink[1]).sum()))
+
+
 def match(img, tpl):
     """Best place for a BGRA template (transparent pixels ignored): (error per channel, (x, y))."""
     h, wd = tpl.shape[:2]
@@ -621,9 +629,11 @@ class Screen:
         a = self.g.grab(0, self.offset + 72, 440, 90).astype(np.int16)
         # the panel starts with a dark line that runs from the window's edge to x = 320 and no further
         step = lambda x0, x1: float(np.abs(np.median(a[75, x0:x1] - a[72, x0:x1], axis=0)).sum())
-        if step(5, 300) < 24 or step(332, 430) > 0.5 * step(5, 300):
-            return None
+        edge = step(5, 300)
         lit = [float(a[y0:y1, x0:x1].min(axis=2).mean()) > 252 for x0, x1, y0, y1 in ((24, 36, 40, 50), (66, 72, 30, 50))]
+        # over a grey background that line is faint, but then the button of the open menu still stands out from the other one
+        if edge < (10 if lit[0] != lit[1] else 24) or step(332, 430) > 0.5 * edge:
+            return None
         if lit[0] != lit[1]:
             return "itemmenu" if lit[0] else "questlog"
         if not any(lit):

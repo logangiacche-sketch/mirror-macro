@@ -44,7 +44,7 @@ def clock(s):
 
 
 class Stats:
-    KEYS = ("tokens", "dupes", "kills", "quests", "collected", "planters", "disconnects", "converts", "errors", "petals", "missed")
+    KEYS = ("tokens", "dupes", "kills", "quests", "collected", "planters", "disconnects", "converts", "errors", "petals", "missed", "blended")
 
     def __init__(self):
         self.lock = threading.Lock()
@@ -56,6 +56,7 @@ class Stats:
             self.count = dict.fromkeys(self.KEYS, 0)
             self.names = {}
             self.parts = {}  # "kills" -> {"Ladybug": 3}, and the same for quests, planters and the rest
+            self.items, self.items_at = {}, 0.0  # item -> (had at the start, has now), and when that was read
             self.honey = []  # (time, total)
             self.rates = []  # (time, honey per second, pollen per second)
             self.bag = deque(maxlen=3600)
@@ -71,6 +72,16 @@ class Stats:
             if name:
                 into = self.names if key in ("tokens", "dupes") else self.parts.setdefault(key, {})
                 into[name] = into.get(name, 0) + n
+
+    def found(self, items, now):
+        """What the inventory holds: {item: (at the start, now)}."""
+        with self.lock:
+            self.items, self.items_at = dict(items), now
+
+    def changes(self):
+        """[(item, how many more or fewer than at the start, how many now)], what you gained first."""
+        with self.lock:
+            return sorted(((k, b - a, b) for k, (a, b) in self.items.items() if a != b), key=lambda c: (c[1] < 0, -abs(c[1]), c[0]))
 
     def spend(self, task, seconds):
         with self.lock:
@@ -128,10 +139,10 @@ class Stats:
             self.log.append(dict(t=time.time(), level=level, title=title, detail=detail))
 
     def public(self):
-        ph, earned, ps = self.per_hour(), self.earned(), self.per_second(time.time() - 90)
+        ph, earned, ps, items = self.per_hour(), self.earned(), self.per_second(time.time() - 90), self.changes()
         with self.lock:
             step = max(1, len(self.honey) // 160)
-            return dict(started=self.started, count=dict(self.count), names=dict(self.names), parts={k: dict(v) for k, v in self.parts.items()}, earned=earned, per_hour=ph,
+            return dict(started=self.started, count=dict(self.count), names=dict(self.names), parts={k: dict(v) for k, v in self.parts.items()}, earned=earned, per_hour=ph, items=items, items_at=self.items_at,
                         honey_s=ps[0], pollen_s=ps[1], rates=[[round(t), a, b] for t, a, b in self.rates[::max(1, len(self.rates) // 160)]],
                         honey=self.honey[-1][1] if self.honey else None,
                         series=[[round(t), h] for t, h in self.honey[::step]], time=dict(self.time),
@@ -249,12 +260,17 @@ def rate_image(stats, title, since, shot=None, tiles=()):
     return c.png()
 
 
-def report_image(stats, since=0, title="Session report"):
-    """PNG bytes with everything: honey, activity, bug runs, bosses, planters, quests, what was collected and the tokens."""
+def signed(n):
+    return f"{n:+,}".replace("-", "\u2212")
+
+
+def report_image(stats, since=0, title="Session report", queue=()):
+    """PNG bytes with everything: honey, activity, bug runs, bosses, planters, quests, what was collected, the tokens, what your
+    inventory gained and lost, and the blender. queue: [(item, made, how many you want)]"""
     p = stats.public()
     with stats.lock:
         pts, rates = [x for x in stats.honey if x[0] >= since], [x for x in stats.rates if x[0] >= since]
-    c = Canvas(1200, 1350)
+    c = Canvas(1200, 1602)
     c.pic("logo", 36, 28, 60)
     c.text(112, 30, title, 30, bold=True)
     c.text(112, 68, "Mirror Macro, running for " + clock(time.time() - (since or p["started"])), 17, DIM)
@@ -306,7 +322,27 @@ def report_image(stats, since=0, title="Session report"):
     part(36, 1120, w, 200, "Planters", lines("planters"), "No planters yet", f"{n['planters']:,}" if n["planters"] else None)
     part(36 + w + 12, 1120, w, 200, "Nectar gained", lines("nectar", "{:.0f}%"), "No nectar yet")
     part(36 + 2 * (w + 12), 1120, w, 200, "Collected", lines("collected"), "Nothing yet", f"{n['collected']:,}" if n["collected"] else None)
+    c.box(36, 1332, 36 + 2 * w + 12, 1572)
+    c.text(56, 1346, "Items", 18, bold=True)
+    items = p["items"]
+    if items:
+        c.text(36 + 2 * w - 8, 1348, "Since the start", 15, DIM, anchor="ra")
+    for i, (k, d, _) in enumerate(items[:18]):
+        x, y = 56 + i % 3 * 240, 1382 + i // 3 * 30
+        c.pic(k, x, y - 2, 24)
+        c.text(x + 32, y, k, 15, DIM, room=122)
+        c.text(x + 222, y, signed(d), 15, MINT if d > 0 else ROSE, True, "ra")
+    if not items:
+        c.text(36 + w, 1462, "Nothing gained or used yet" if p["items_at"] else "Counted while it makes honey", 15, DIM, anchor="mm")
+    part(36 + 2 * (w + 12), 1332, w, 240, "Blender", [(k, v, 0) for k, v in blended(p, queue)], "Nothing blended yet", f"{n['blended']:,} made" if n["blended"] else None)
     return c.png()
+
+
+def blended(p, queue):
+    """[(item, text)]: how far each thing in the queue is, then the parts that were made for them."""
+    out = [(k, f"{made:,} of {want:,}") for k, made, want in queue]
+    names = {k for k, _, _ in queue}
+    return out + [(k, f"{v:,} made") for k, v in sorted(p["parts"].get("blended", {}).items(), key=lambda kv: -kv[1]) if k not in names]
 
 
 class Webhook(threading.Thread):

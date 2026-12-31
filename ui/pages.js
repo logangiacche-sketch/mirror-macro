@@ -66,6 +66,7 @@ function details() {
     part("Bosses", s => bars(s.stats.parts.bosses || {}, n, same), "No bosses defeated yet. Mirror counts them when the game says so."),
     part("Planters", s => [...bars(s.stats.parts.planters || {}, n, same), ...bars(s.stats.parts.nectar || {}, v => Math.round(v) + "%", k => `${k} nectar`)], "No planters harvested yet."),
     part("Quests", s => bars(s.stats.parts.quests || {}, n, same), "No quests finished yet."),
+    part("Blended", s => bars(s.stats.parts.blended || {}, n, same), "Nothing blended yet."),
     part("Collected", s => bars(s.stats.parts.collected || {}, n, same), "Nothing collected yet."),
     part("Tokens", s => [s.stats.count.missed > 0 && val("Picked up at the first try", `${Math.round(100 * (s.stats.count.tokens + s.stats.count.dupes) / (s.stats.count.tokens + s.stats.count.dupes + s.stats.count.missed))}%`), s.stats.count.dupes > 0 && val("Duped tokens", n(s.stats.count.dupes)), ...bars(s.stats.names, n, k => h("span.nect", {}, art("tok" + k), S.data.tokens[k]?.name || k))], "Shows up when AI Gather collects tokens.")];
 }
@@ -90,7 +91,7 @@ function discord() {
     toggle("status.live_feed", "Live feed", { redraw: true, hint: "Your whole screen in Discord while the macro runs", help: "One message that keeps changing its picture, as fast as Discord allows, about once or twice a second at best. It moves down by itself when another message comes in. Discord does not let a webhook send real video. Everything on your screen can be seen in that channel." }),
     row("Check it works", "Sends an example report", btn("Send a test", async e => { const b = e.currentTarget; b.disabled = true; await act(() => api("test_webhook"), "Sent. Check Discord."); b.disabled = false; }))]),
     live(h("p.note.bad"), (s, el) => { el.textContent = s.webhook_error; el.hidden = !s.webhook_error; }),
-    h("p.note", {}, w.webhook ? "On. You get what it is doing, travelling, honey and pollen per second with a picture, every kill, quest and planter, problems, and reports each hour and when you stop." : "Paste a link and updates turn on by themselves.")];
+    h("p.note", {}, w.webhook ? "On. You get what it is doing, travelling, honey and pollen per second with a picture, every kill, quest and planter, problems, and reports with your items and blender queue each hour and when you stop." : "Paste a link and updates turn on by themselves.")];
 }
 const JOBS = { planters: "Planters", polar: "Polar Bear", bucko: "Bucko Bee", riley: "Riley Bee", corrupt: "Duped tokens", boosters: "Boosters", beesmas: "Beesmas", machines: "Dispensers", memory: "Memory Match", bosses: "Bosses", bugs: "Bug runs", blender: "Blender", gather: "Gathering" };
 const order = () => [h("p.note", {}, "Drag by the dots. When several jobs are ready, the highest one goes first."),
@@ -368,16 +369,16 @@ const stock = () => { const l = Object.keys(STOCKS).filter(k => cfg().planters.o
 const leave = () => nectarFields("planters.protected");
 function planterSetup() {
   const P = cfg().planters, own = Object.values(P.owned).some(Boolean), n = S.extra.pstep || 0, step = d => () => { S.extra.pstep = n + d; draw(true); };
-  const pages = [() => [h("h2.big2", {}, "Who picks what to plant?"), planterMode()], () => [h("h2.big2", {}, "Which planters do you have?"), pots(), stock()],
+  const pages = [() => [h("h2.big2", {}, "Who picks what to plant?"), planterMode()], P.auto && (() => [h("h2.big2", {}, "Which planters do you have?"), pots(), stock()]),
     P.auto && (() => [h("h2.big2", {}, "How much of each nectar do you want?"), nectars()]),
     () => [h("h2.big2", {}, "Is a planter growing that I should leave alone?"), h("p.note", {}, "Pick its field. The macro will never pick up or place a planter there."), card(leave())]].filter(Boolean);
   const finish = async () => { S.extra.pstep = 0; await save("planters.enabled", true); await save("planters.setup_done", true, true); };
   return [h("div.steps", {}, pages.map((_, i) => h("i", { class: i <= n ? "on" : "" }))), pages[n](),
-    h("div.acts.foot", {}, n > 0 && btn("Back", step(-1)), h("span", { style: "flex:1" }), n < pages.length - 1 ? btn("Next", step(1), "main", { disabled: n === 1 && !own }) : btn("Finish", finish, "main"))];
+    h("div.acts.foot", {}, n > 0 && btn("Back", step(-1)), h("span", { style: "flex:1" }), n < pages.length - 1 ? btn("Next", step(1), "main", { disabled: P.auto && n === 1 && !own }) : btn("Finish", finish, "main"))];
 }
 /** Automatic or manual. Both use the same three slots below. */
 const planterMode = () => { const P = cfg().planters, one = (v, name, text) => h("button", { "aria-pressed": String(P.auto === v), "data-key": "pmode" + v, onclick: () => { save("planters.auto", v, true); } }, h("b", {}, name), h("span", {}, text));
-  return h("div.modes", { role: "group", "aria-label": "Who picks what to plant" }, one(true, "Automatic", "Mirror picks planters and fields for the nectar you want"), one(false, "Manual", "You put planters in the slots yourself")); };
+  return h("div.modes", { role: "group", "aria-label": "Who picks what to plant" }, one(true, "Automatic", "Mirror picks for the nectar and bonus items you want"), one(false, "Manual", "You put the planters on the track yourself")); };
 
 const hm = t => { const m = Math.round(t * 60); return m % 60 ? (m >= 60 ? `${Math.floor(m / 60)}h ` : "") + `${m % 60}m` : `${m / 60}h`; };
 /** Follow the pointer from here on: move(event) while it is held, then end(true), or end(false) when that was broken off. */
@@ -402,7 +403,7 @@ function carry(el, { drop, click }) {
   return el;
 }
 /** The track: a line for each slot, what grows there now and what follows. In Manual every planter on it can be moved, and its right side dragged to set how long it grows. */
-function board(d, reload) {
+function board(d, reload, add) {
   const P = cfg().planters, rows = d.rows.filter(r => !r.kept), from = d.now, ends = P.auto ? 0 : Math.max(0, ...rows.flatMap(r => r.blocks.filter(b => b.id).map(b => (b.end - from) / 3600))), H = Math.max(24, Math.ceil((ends + 2) / 12) * 12), pos = t => (t - from) / 36 / H;
   const clock = t => { const x = new Date(t * 1000); return (t - from > 72000 ? x.toLocaleDateString([], { weekday: "short" }) + " " : "") + x.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); }, change = (...a) => act(async () => { await api("plan", ...a); }).then(reload);
   const first = new Date(from * 1000); first.setMinutes(0, 0, 0); first.setHours(first.getHours() + 1);
@@ -425,34 +426,41 @@ function board(d, reload) {
     grip.addEventListener("pointerdown", e => { if (e.button) return; e.preventDefault(); e.stopPropagation(); const w = el.parentElement.getBoundingClientRect().width / H; let v = now; el.classList.add("pull"); S.extra.pull = true;
       follow(ev => { v = snap(now + (ev.clientX - e.clientX) / w); show(v); }, ok => { el.classList.remove("pull"); S.extra.pull = false; if (ok && Math.abs(v - now) > .01) keep(v); else show(now); }); });
     el.append(grip); return el; };
-  const wide = { style: `width:${H / .24}%` }, scroll = h("div.reel", { onscroll: e => { S.extra.reel = e.target.scrollLeft; } }, rows.map((r, i) => h("div.rail", { ...wide, "data-slot": !P.auto && i < 3 ? i : null }, ticks.map(t => h("u", { style: `left:${pos(t)}%` })), r.blocks.map(b => block(b, i)), !r.blocks.length && h("span.nothing", {}, P.auto ? "Nothing planned" : "Drop a planter here"))),
+  const wide = { style: `width:${H / .24}%` }, scroll = h("div.reel", { onscroll: e => { S.extra.reel = e.target.scrollLeft; } }, rows.map((r, i) => h("div.rail", { ...wide, "data-slot": !P.auto && i < 3 ? i : null }, ticks.map(t => h("u", { style: `left:${pos(t)}%` })), r.blocks.map(b => block(b, i)), !r.blocks.length && (P.auto || i > 2 ? h("span.nothing", {}, "Nothing planned") : h("button.nothing", { "data-key": "into" + i, onclick: () => add(i) }, S.extra.adding ? (S.extra.into === i ? "Pick a planter above" : "Drop a planter here") : "Add a planter")))),
     h("div.rail.axis", wide, ticks.map(t => { const x = new Date(t * 1000); return h("i", { style: `left:${pos(t)}%` }, H > 24 && !x.getHours() ? x.toLocaleDateString([], { weekday: "short" }) : x.toLocaleTimeString([], { hour: "numeric" })); })));
   requestAnimationFrame(() => { scroll.scrollLeft = S.extra.reel || 0; });
-  const extra = !P.auto && rows.some(r => r.blocks.some(b => b.bonus)), left = rows.flatMap(r => r.left || []);
+  const left = rows.flatMap(r => r.left || []);
   return [h("section.card.board", { class: P.auto ? "" : "manual" }, h("div.names", {}, rows.map((_, i) => h("b", {}, `Slot ${i + 1}`))), scroll),
-    extra && h("p.note", {}, "Dashed ones are for the items you ticked under Bonus items. They only use a slot when nothing of yours is on it."),
-    left.map(b => h("div.stuck", {}, art("pot" + b.planter), h("p.note.warn", {}, `${pname(b.planter)} in ${b.field} is skipped. ${b.why}.`), btn("Remove", () => change("remove", b.id), "bare")))];
+    ends > 0 && h("p.note", {}, "Drag a planter to move it, or its right side to change its time. Click it to remove it."),
+    left.map(b => h("div.stuck", {}, art("pot" + b.planter), h("p.note.warn", {}, `${pname(b.planter)} in ${b.field} is skipped. ${b.why}.`), b.missing && btn("Try again", () => change("again", b.id), "bare"), btn("Remove", () => change("remove", b.id), "bare")))];
 }
-/** Your planters. Each time you drag one onto the track, or click it, one is added there. */
+/** Every planter there is, after Add track. Drag one to a slot or click it, then pick its field. Each time adds one. */
 function tray(d, reload) {
-  const P = cfg().planters, own = Object.keys(S.data.planters).filter(k => P.owned[k]), hours = (f, k) => (S.data.growth[f]?.[k] || [0, 0, 0])[2];
-  const place = (k, slot, before) => {
-    const s = sheet(`${pname(k)}: which field?`, () => Object.keys(S.data.nectars).map(n => { const l = fieldNames().filter(f => nectarOf(f) === n && !P.protected[f]); return l.length > 0 && [h("div.gname", {}, nectarIcon(n), h("b", {}, n)), grid(l, () => false, f => { s.close();
-      act(async () => { const at_ = d.slots[slot].findIndex(b => b.id === before); await api("plan", "add", slot, at_ < 0 ? d.slots[slot].length : at_, [{ planter: k, field: f, hours: 0 }]); }).then(reload); }, { pic: dot, note: f => dur(hours(f, k) * 3600) })]; }), null); };
-  const soonest = () => { const e = [0, 1, 2].map(i => Math.max(0, ...d.rows[i].blocks.map(b => b.end))); return e.indexOf(Math.min(...e)); };
-  return h("section.card.tray", {}, h("span.note", {}, own.length ? "Drag a planter onto the track. Each one is planted once." : "You have not ticked any planters yet."),
-    h("div.chips_", {}, own.map(k => carry(h("button.chip_", { "data-name": pname(k), "data-key": "chip" + k, title: `${S.data.planters[k].name}. Drag it to a slot, or click to add it where there is room first.` }, art("pot" + k), h("span", {}, pname(k)), STOCKS[k] && h("small", {}, `${P[STOCKS[k]]} left`)), { drop: (s, before) => place(k, s, before), click: () => place(k, soonest(), "") })),
-      btn(own.length ? "Change" : "Choose planters", () => go("planters", "settings"), "bare")));
+  const free = () => { const e = [0, 1, 2].map(i => Math.max(0, ...d.rows[i].blocks.map(b => b.end))); return e.indexOf(Math.min(...e)); };
+  const place = (k, slot, before) => fieldSheet(k, slot, (f, to) => act(async () => { const l = d.slots[to], i = to === slot ? l.findIndex(b => b.id === before) : -1; await api("plan", "add", to, i < 0 ? l.length : i, [{ planter: k, field: f, hours: 0 }]); }).then(reload));
+  return h("section.card.tray", {}, h("span.note", {}, "Drag a planter to a slot, or click it. Each one is planted once."),
+    h("div.chips_", {}, Object.keys(S.data.planters).map(k => carry(h("button.chip_", { "data-name": pname(k), "data-key": "chip" + k, title: S.data.planters[k].name }, art("pot" + k), h("span", {}, pname(k))), { drop: (s, before) => place(k, s, before), click: () => place(k, S.extra.into ?? free(), "") }))));
+}
+/** Pick the field for a planter: a tab for each nectar, with its fields below. All of it fits without scrolling. */
+function fieldSheet(k, slot, done) {
+  const names = Object.keys(S.data.nectars), P = cfg().planters, hours = f => (S.data.growth[f]?.[k] || [0, 0, S.data.planters[k].hours])[2];
+  let to = slot, n = S.extra.nectar || names[0];
+  const s = sheet(`${pname(k)}: pick a field`, redo => [
+    h("div.ntabs", { role: "tablist", "aria-label": "Nectar" }, names.map(x => h("button", { role: "tab", "aria-selected": String(x === n), "data-key": "ntab" + x, onclick: () => { n = S.extra.nectar = x; redo(); } }, nectarIcon(x), x))),
+    h("div.fpick", {}, fieldNames().filter(f => nectarOf(f) === n).map(f => h("button", { "data-key": "fpick" + f, disabled: P.protected[f], title: P.protected[f] ? "Set to be left alone" : f, onclick: () => { s.close(); done(f, to); } }, dot(f), h("span", {}, f), h("small", {}, P.protected[f] ? "Left alone" : dur(hours(f) * 3600))))),
+    h("div.fslot", {}, h("span.note", {}, "Goes in"), h("div.seg", { role: "group", "aria-label": "Slot" }, [0, 1, 2].map(i => h("button", { "aria-pressed": String(i === to), "data-key": "fslot" + i, onclick: () => { to = i; redo(); } }, `Slot ${i + 1}`))))], null);
+  s.classList.add("fsheet");
 }
 function planterPage() {
   const P = cfg().planters, plan = h("div.stackup", {});
-  const fill = d => { const k = document.activeElement?.dataset?.key; plan.replaceChildren(...[!P.auto && tray(d, load), head, board(d, load)].flat(3).filter(Boolean)); if (k) plan.querySelector(`[data-key="${CSS.escape(k)}"]`)?.focus({ preventScroll: true }); };
+  const fill = d => { const k = document.activeElement?.dataset?.key; plan.replaceChildren(...[head(), !P.auto && S.extra.adding && tray(d, load), board(d, load, i => { S.extra.adding = true; S.extra.into = i; fill(S.extra.board); plan.querySelector(".chip_")?.focus(); })].flat(3).filter(Boolean)); if (k) plan.querySelector(`[data-key="${CSS.escape(k)}"]`)?.focus({ preventScroll: true }); };
   const load = () => api("timeline").then(d => { S.extra.board = d; put("planters.slots", d.slots); if (!S.extra.pull) fill(d); }).catch(e => plan.replaceChildren(h("p.note.bad", {}, e.message)));
   const kept = Object.keys(P.protected).filter(f => P.protected[f]);
   const clear = async () => { if (await ask("Start over?", "Forgets which planters are growing. Nothing in the game is touched, and your settings stay.", "Start over", { danger: true })) act(async () => { await api("planters_clear"); load(); }, "Done"); };
   const refresh = () => act(load, "Schedule refreshed");
-  const empty = P.auto ? clear : async () => { if (await ask("Clear the schedule?", `Takes every planter off the track that is not planted yet. What is growing now stays and is still harvested.${P.loot_schedule ? " Bonus items you ticked still grow." : ""}`, "Clear", { danger: true })) act(async () => { await save("planters.slots", [[], [], []]); await load(); }, "Schedule cleared"); };
-  const head = h("div.boardhead", {}, h("h2", {}, "Schedule"), h("span.note", {}, P.auto ? "" : "Move a planter by dragging it. Drag its right side to change its time."), btn("Refresh", refresh, "", { "data-key": "refresh" }), btn("Clear", empty, "bare danger", { "data-key": "clearplan" }));
+  const empty = P.auto ? clear : async () => { if (await ask("Clear the schedule?", `Takes every planter off the track that is not planted yet. What is growing now stays and is still harvested.`, "Clear", { danger: true })) act(async () => { await save("planters.slots", [[], [], []]); await load(); }, "Schedule cleared"); };
+  const adding = open => { S.extra.adding = open; S.extra.into = null; if (S.extra.board) fill(S.extra.board); };
+  const head = () => h("div.boardhead", {}, h("h2", {}, "Schedule"), h("span.note", {}), !P.auto && btn(S.extra.adding ? "Done adding" : "Add track", () => adding(!S.extra.adding), S.extra.adding ? "" : "main", { "data-key": "addtrack", "aria-expanded": String(!!S.extra.adding) }), btn("Refresh", refresh, "", { "data-key": "refresh" }), btn("Clear", empty, "bare danger", { "data-key": "clearplan" }));
   if (S.extra.board) fill(S.extra.board); else plan.append(h("p.note", { style: "padding:14px" }, "Working it out…"));
   load();
   return [S.ocr && h("p.note.warn", {}, S.ocr), !P.enabled && h("p.note.warn", {}, "Planters are off. Turn them on with the switch above."), planterMode(), plan,
@@ -481,15 +489,11 @@ function wayCard(k) {
     hours > 0 && h("p", {}, `Takes about ${dur(hours * 3600)}.`), left > 0 && h("p.soon", {}, `Ready again in ${dur(left)}.`), st?.step > 0 && h("p.soon", {}, `${st.step} of ${w.steps.length} done.`)];
 }
 function bonusSettings(k) {
-  const w = S.data.bonus_ways[k], base = `planters.bonus.${k}`, P = cfg().planters;
+  const w = S.data.bonus_ways[k], base = `planters.bonus.${k}`;
   const mark = got => act(async () => { await api("bonus_mark", k, got); }, got ? "The cooldown starts now" : "It can grow again");
-  const intoSlot = i => act(async () => { const hours = P.harvest === "full" ? 0 : 48;
-    const add = w.steps.map(s => ({ planter: w.planter, field: [...s].filter(f => !P.protected[f]).sort((a, b) => potHours(w, a) - potHours(w, b))[0] || s[0], hours }));
-    put("planters.slots", await api("plan", "add", i, 12, add)); if (!P.owned[w.planter]) await save(`planters.owned.${w.planter}`, true); }, `Added to slot ${i + 1}`);
   sheet(`${pname(w.planter)} for ${S.data.bonus_items[w.item].name}`, () => [h("div.waybig", {}, potArt(w.planter), wayFields(w)), card(
     w.days < 3000 && number(`${base}.days`, "Wait before growing it again", "days", { help: w.guess ? "The wiki has no cooldown for this one, so a month is assumed. Change it if you know better." : w.days ? "This is what the wiki says. 0 grows it again and again." : "It has no cooldown, so it can grow again and again." }),
-    toggle(`${base}.first`, "Grow this one first"),
-    !P.auto && row("Put it on the track", "Adds each field once, in this order", [0, 1, 2].map(i => btn(String(i + 1), () => intoSlot(i), "", { "aria-label": `Slot ${i + 1}` })))),
+    toggle(`${base}.first`, "Grow this one first")),
     h("div.acts", {}, btn("I just got this one", () => mark(true)), btn("It can pay again", () => mark(false), "bare"))]);
 }
 function bonusPage() {
@@ -517,8 +521,7 @@ function bonusPage() {
 }
 function planterSettings() {
   const P = cfg().planters;
-  return [h("h2", {}, "Planters I have"), pots(), stock(),
-    P.auto && [h("h2", {}, "How much nectar I want"), nectars(), h("h2", {}, "Fields it may use"), card(nectarFields("planters.fields"))],
+  return [P.auto && [h("h2", {}, "Planters I have"), pots(), stock(), h("h2", {}, "How much nectar I want"), nectars(), h("h2", {}, "Fields it may use"), card(nectarFields("planters.fields"))],
     h("h2", {}, "Harvesting"), card(choose("planters.harvest", "Harvest when", [["full", "Fully grown"], ["interval", "After a set time"]], { redraw: true }), P.harvest === "interval" && number("planters.harvest_hours", "Harvest after", "hours", { step: .25 }), toggle("planters.loot", "Pick up what they drop"),
       choose("planters.smoking", "If a planter smokes", [["harvest", "Harvest it"], ["hold", "Leave it for me"], ["stop", "Stop the macro"]], { redraw: true, help: "A smoking planter gives an extra reward if you pick it up yourself. This is a beta and can miss smoke." }), P.smoking !== "harvest" && [h("p.note", {}, "Only for these"), chips("planters.smoking_planters", Object.keys(S.data.planters), pname, k => art("pot" + k))]),
     h("h2", {}, "Growing"), card(P.auto && number("planters.max_planters", "Planters at once"), toggle("planters.gather_in_field", "Gather next to my planters", { help: "Gathers in the fields where your planters grow. Standing there makes them grow faster and gives more nectar." }),
@@ -574,8 +577,17 @@ function blenderPage() {
 }
 
 // REPORTS AND SETTINGS --------------------------------------------------------------
+const itemPic = k => { const i = art(k); i.onerror = () => { i.style.visibility = "hidden"; }; return i; };
+/** What the inventory gained and lost since Start, with the number you have now. */
+const itemsCard = () => card(toggle("status.items", "Track my items", { redraw: true, hint: "Looks in your inventory while your bees make honey", help: "It reads one page at a time in the pauses that making honey has anyway, about every 10 minutes. It never leaves a field for it, and stops when the backpack is empty. The window of the game has to be at least 1060 wide." }),
+  live(h("div"), (s, el) => { const l = s.stats.items, key = JSON.stringify([l, s.stats.items_at, cfg().status.items]); if (el.key === key) return; el.key = key;
+    el.replaceChildren(l.length ? h("div.gains", {}, l.map(([k, d, now]) => h("div", { class: d > 0 ? "up" : "down", title: `${k}: you have ${now.toLocaleString()}` }, itemPic(k), h("span", {}, k), h("b", {}, `${d > 0 ? "+" : "−"}${Math.abs(d).toLocaleString()}`)))) : h("p.note", {}, !cfg().status.items ? "Off." : s.stats.items_at ? "Counted. Nothing gained or used yet." : "Counted the first time your bees make honey after you press Start.")); }));
+/** How far the blender queue is, and the parts that were made for it. */
+const blendCard = () => live(h("div.stackup"), (s, el) => { const made = s.stats.parts.blended || {}, q = s.blend.queue, names = q.map(x => x.name), rest = Object.entries(made).filter(([k]) => !names.includes(k)), key = JSON.stringify([q, made]); if (el.key === key) return; el.key = key;
+  el.replaceChildren(...(q.length || rest.length ? [h("h2", {}, "Blender"), card(q.map(x => h("div.blendrow", {}, art(x.pic), h("div.txt", {}, h("b", {}, x.name), h("div.prog", {}, h("i", { style: `width:${Math.min(100, x.made / x.amount * 100)}%` }))), made[x.name] > 0 && h("span.unit.good", {}, `+${made[x.name].toLocaleString()} this session`), h("span.val", {}, `${x.made.toLocaleString()} of ${x.amount.toLocaleString()}`))),
+    rest.map(([k, n]) => h("div.blendrow", {}, art(k), h("div.txt", {}, h("b", {}, k)), h("span.val", {}, `${n.toLocaleString()} made`))))] : [])); });
 const overview = () => [live(h("div.tiles"), (s, el) => { const c = s.stats.count; el.replaceChildren(...[["Honey made", big(s.stats.earned)], ["Honey per second", big(s.stats.honey_s)], ["Pollen per second", big(s.stats.pollen_s)], ["Time", s.running ? dur(s.now - s.stats.started) : "–"], ["Tokens", c.tokens.toLocaleString()], ["Bugs", c.kills]].map(([k, v]) => h("div.tile", {}, h("span", {}, k), h("b", {}, v)))); }),
-  card(live(h("div.chart"), (s, el) => { if (!el.matches(":hover")) chart(el, s); })), h("h2", {}, "What happened"),
+  card(live(h("div.chart"), (s, el) => { if (!el.matches(":hover")) chart(el, s); })), h("h2", {}, "Items since Start"), itemsCard(), blendCard(), h("h2", {}, "What happened"),
   card(live(h("div.log"), (s, el) => { const L = s.stats.log, key = L.length + (L.at(-1)?.t || 0); if (el.key === key) return; el.key = key; el.replaceChildren(...(L.length ? [...L].reverse().map(l => h("div", {}, h("time", {}, new Date(l.t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })), h("p", {}, h("b", { class: { warn: "warn", error: "bad" }[l.level] || "" }, l.title), l.detail && h("span", {}, l.detail)))) : [h("p.note", {}, "Nothing yet. Press Start.")])); }))];
 const general = () => [card(number("general.move_speed", "Movement speed", "", { hint: "In-game settings, no haste", help: "Open the Bee Swarm menu, then Settings, and copy the movement speed while no haste is active. Mirror adjusts for haste by itself." }), number("general.hive_bees", "Bees in my hive", "", { help: "Opens shorter routes, and picks the best field for a quest you can already enter." }), toggle("general.glider", "I have a glider"), toggle("general.red_cannon", "I can use the red cannon")), card(toggle("general.eco", "ECO mode", { redraw: true, hint: "For slow computers", help: "Spots tokens in a smaller picture and looks at most 12 times a second, for about half the work. It misses about 4 in 100 more tokens, mostly small ones far away." }), slider("general.reset_delay", "Wait between reset keys", { step: 50, show: v => v + " ms", hint: "Raise it if resets fail", help: "Mirror presses Esc, R and Enter to reset. A slow computer needs longer between them. When a reset fails, Mirror waits longer by itself on the next try." })), card(row("My hive", "Found, or claimed, by itself when you press Start", h("b", {}, `Slot ${cfg().general.hive_slot}`))), updateCard()];
 /** Which version this is, and the newer one when there is one. */
@@ -587,7 +599,7 @@ const updateCard = () => card(toggle("general.auto_update", "Update by itself", 
 const PAGES = {
   gather: ["Gather", [["fields", "Fields", fields], ["boosts", "Boosts", boosts], ["settings", "Settings", gatherSettings], ["ai", "AI Gather", aiPage]]],
   collect: ["Collect", [["dispensers", "Dispensers", dispensers], ["bugs", "Bug runs", bugRuns], ["bosses", ["Bosses", h("span.beta", {}, "Beta")], bosses], ["boosts", "Boosters", collectBoosts], ["memory", "Memory", memory], ["beesmas", "Beesmas", beesmas], ["machines", "Machines", machinesPage], ["misc", "Misc", collectMisc]]],
-  planters: ["Planters", [["slots", "Planters", planted(planterPage)], ["bonus", "Bonus items", planted(bonusPage)], ["settings", "Settings", planted(planterSettings)]], () => cfg().planters.setup_done && sw("planters.enabled", "Planters", true)],
+  planters: ["Planters", [["slots", "Planters", planted(planterPage)], ["bonus", "Bonus items", planted(bonusPage), () => cfg().planters.auto], ["settings", "Settings", planted(planterSettings)]], () => cfg().planters.setup_done && sw("planters.enabled", "Planters", true)],
   quests: ["Quests", [["polar", "Polar Bear", giver("polar")], ["bucko", "Bucko Bee", giver("bucko")], ["riley", "Riley Bee", giver("riley")]]],
   tools: ["Tools", [["blender", "Blender", blenderPage], ["dupes", "Duped tokens", dupes], ["tad", "Tad sync", tadPage]]],
   reports: ["Reports", [["overview", "Overview", overview], ["discord", "Discord", discord], ["details", "Details", details]]],

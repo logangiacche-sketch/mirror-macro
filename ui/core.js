@@ -255,7 +255,7 @@ function draw(toTop) {
   S.live = [];
   document.body.classList.toggle("full", !!PAGES[S.page][3]);
   document.querySelectorAll("body > .menu, body > .helptip").forEach(x => x.remove());
-  const [name, tabs, extra, leave] = PAGES[S.page], tab = tabs.find(t => t[0] === S.sub) || tabs[0];
+  const [name, all, extra, leave] = PAGES[S.page], tabs = all.filter(t => !t[3] || t[3]()), tab = tabs.find(t => t[0] === S.sub) || tabs[0];
   main.replaceChildren(!S.config.general.setup_done ? setup() : h("div.wrap", {}, h("div.head", {}, leave && icoBtn("back", "Back", leave), h("h1", {}, name), extra?.()),
     tabs.length > 1 && h("div.tabs", { role: "tablist" }, tabs.map(([id, label]) => h("button", { role: "tab", "aria-selected": String(id === tab[0]), "data-key": "tab" + id, onclick: () => go(S.page, id) }, label))), tab[2]()));
   main.scrollTop = y;

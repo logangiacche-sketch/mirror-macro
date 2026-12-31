@@ -82,7 +82,7 @@ def defaults():
                       smoking_planters={k: False for k in D.PLANTERS}, avoid_degraded=True, loot=True,
                       gather_in_field=False, glitter_slot=0,
                       loot_schedule=False, bonus={k: dict(on=k in FIRST_BONUS, days=w["days"], first=False) for k, w in D.BONUS_WAYS.items()}, slots=[[], [], []]),
-        status=dict(webhook="", live_feed=False),
+        status=dict(webhook="", live_feed=False, items=True),
         priorities=["planters", "polar", "bucko", "riley", "corrupt", "boosters", "beesmas", "machines", "memory", "bosses", "bugs", "blender", "gather"],
     )
 
@@ -176,7 +176,7 @@ def _clean(template, value, path=""):
 def _slot(items):
     """The planters of one slot of your own plan, in the order they grow. Each is planted once and has an id of its own."""
     good = lambda b: isinstance(b, dict) and b.get("planter") in D.PLANTERS and b.get("field") in D.FIELDS
-    return [dict(id=str(b.get("id") or uuid.uuid4().hex)[:8], planter=b["planter"], field=b["field"], hours=_hours(b.get("hours"))) for b in items if good(b)][:12] if isinstance(items, list) else []
+    return [dict(id=str(b.get("id") or uuid.uuid4().hex)[:8], planter=b["planter"], field=b["field"], hours=_hours(b.get("hours")), missing=b.get("missing") is True) for b in items if good(b)][:12] if isinstance(items, list) else []
 
 
 def _bonus(state):

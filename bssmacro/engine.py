@@ -15,14 +15,15 @@ import numpy as np
 from . import data as D
 from . import patterns, planters
 from .blender import Blending, named
+from .items import Items
 from .machines import PLACES, Machines
 from .tad import Tad
 from .config import field_defaults
 from .ai import ASIDE, FOCAL, Detector, Foe, Gatherer, Tracker, line_box, pause, screen, stand, style
 from .movement import Halt, Interrupted, Stopped, Walker, has_walk
 from .overlay import Live
-from .status import Stats, Webhook, clock, human, rate_image, report_image
-from .vision import CARDS, HUD, Ocr, Screen, find, find_word, match, near
+from .status import Stats, Webhook, blended, clock, human, rate_image, report_image, signed
+from .vision import CARDS, HUD, Ocr, Screen, find, find_word, match, near, same_page
 from .win import NotReady
 
 FIELD_WORDS = sorted(D.FIELDS, key=len, reverse=True)
@@ -135,6 +136,7 @@ class Engine:
         self.quest_part = {}  # how full each line of a quest was at the last look, 0 to 1
         self.bag_page = []  # the text on the page of the inventory where an item was found
         self.machines = Machines(self)
+        self.items = Items(self)
         self.tad = Tad(store, on_start=self.start, on_stop=lambda: threading.Thread(target=self.stop, daemon=True).start())
         self.told_eco, self.sprinkled = False, []
         self.close = 0  # looks in a row at which a boss was about to hit
@@ -167,6 +169,7 @@ class Engine:
         self.grounded = set()
         self.g.activate_ok = self.cfg()["capture"]["activate_window"]
         self.stats.reset()
+        self.items.reset()
         self.hook.begin()
         self.thread = threading.Thread(target=self._run, args=(only,), daemon=True, name="engine")
         self.thread.start()
@@ -695,9 +698,12 @@ class Engine:
         t0, idle = self.tick(), self.tick()
         self.set_detail("Converting backpack")
         self.say("info", "Converting", f"Backpack {start_bag:.0f}%" + (" and the balloon" if balloon else ""), hook=True, pic="honey")
+        if balloon or start_bag >= 15:  # long enough to look through the inventory meanwhile
+            self.items.begin()
         phase = "bag"
         while self.tick() - t0 < (900 if balloon else 300):
-            self.w.rest(0.5)
+            if not self.items.look():
+                self.w.rest(0.5)
             self.hotbar("at_hive", self.tick() - t0)
             if self.s.honey_active(self.cfg()["general"]["hive_bees"]):
                 idle = self.tick()
@@ -721,9 +727,11 @@ class Engine:
             self.set_detail("Waiting for your bees to finish")  # the balloon is gone before they have made its last honey
             t0, wait = self.tick(), g["balloon_wait"] if made else 0  # and it goes on while honey still comes in
             while (gone := self.tick() - t0) < wait or wait and gone < wait + 12 and self.s.honey_active(self.cfg()["general"]["hive_bees"]):
-                self.w.rest(0.25)
+                if not self.items.look():
+                    self.w.rest(0.25)
             self.balloon_at = self.now()
             self.store.mark("balloon", self.balloon_at)
+        self.items.end()
         self.stats.add("converts")
 
     def wait_for_bees(self, spare=0):
@@ -1827,20 +1835,31 @@ class Engine:
                 col = int(m.sum(axis=0).argmax())
                 planters.observe(self.store.state, name, min(100, round(m[:, col].sum() / 38 * 100)), now)
 
-    def bag(self, step=3):
-        """The inventory from top to bottom, as the text in each part of it: [(text, x, y, width, height)], y from the top of the game."""
+    def bag_top(self):
+        """Open the inventory at its beginning, as a list."""
         if not self.menu("itemmenu"):
             raise Halt("The inventory did not open")
-        if not self.list_view():
-            raise Halt("Grid View could not be turned off in the inventory")
         _, h = self.s.size()
-        top, prev, same = self.s.offset + 150, None, 0
-        self.g.move(30, top + 50)
-        self.g.wheel(60)
-        self.w.rest(0.5)
+        top, before = self.s.offset + 150, None
+        self.g.activate()
+        for _ in range(8):  # one long turn of the wheel is not enough when there is a lot in it
+            self.g.move(30, top + 50)
+            self.g.wheel(40)
+            self.w.rest(0.3)
+            a = self.g.grab(0, top, 306, h - top - 40)
+            if same_page(before, a):
+                break
+            before = a
+        if not self.list_view():  # its box is at the very top
+            raise Halt("Grid View could not be turned off in the inventory")
+        return top, h
+
+    def bag(self, step=3):
+        """The inventory from top to bottom, as the text in each part of it: [(text, x, y, width, height)], y from the top of the game."""
+        (top, h), prev, same = self.bag_top(), None, 0
         for _ in range(110):
             a = self.g.grab(0, top, 306, h - top - 40)
-            same = same + 1 if prev is not None and prev.shape == a.shape and np.abs(a.astype(np.int16) - prev).mean() < 1 else 0
+            same = same + 1 if same_page(prev, a) else 0
             if same > 1:
                 return  # the end. Once is not enough, a slow computer can miss a turn of the wheel
             if not same:
@@ -1900,8 +1919,11 @@ class Engine:
         y = self.find_item(name)
         if y is None:
             self.menu(None)
-            self.store.set(f"planters.owned.{pick['planter']}", False)
-            self.say("warn", f"{name} is not in your inventory", "It was turned off on the Planters tab")
+            if "id" in pick:
+                self.store.set("planters.slots", [[dict(b, missing=b["missing"] or b["id"] == pick["id"]) for b in s] for s in self.cfg()["planters"]["slots"]])
+            else:
+                self.store.set(f"planters.owned.{pick['planter']}", False)
+            self.say("warn", f"{name} is not in your inventory", "Skipped on your track" if "id" in pick else "It was turned off on the Planters tab")
             self.reset()
             return
         w, h = self.s.size()
@@ -1934,7 +1956,7 @@ class Engine:
         if gl:
             self.g.press(str(gl))
         if stock:
-            self.store.set(f"planters.{stock}", self.cfg()["planters"][stock] - 1)
+            self.store.set(f"planters.{stock}", max(0, self.cfg()["planters"][stock] - 1))
         planters.record_plant(self.cfg(), self.store.state, pick, self.now())
         if "id" in pick:  # each one of your own plan is planted once
             self.store.set("planters.slots", planters.without(self.cfg()["planters"]["slots"], pick["id"]))
@@ -2438,11 +2460,19 @@ class Engine:
         p = self.stats.public()
         n = p["count"]
         h, pol = self.stats.per_second(since)
-        self.hook.send(title, f"Running for {clock(self.now() - p['started'])}", "info", report_image(self.stats, since, title), [
+        self.hook.send(title, f"Running for {clock(self.now() - p['started'])}", "info", report_image(self.stats, since, title, self.blending.goals()), [
             ("Honey made", human(self.stats.earned(since))), ("Honey per second", human(h)), ("Pollen per second", human(pol)),
             ("Honey per hour", human(p["per_hour"])), ("Total honey", human(p["honey"]) if p["honey"] else "Not read"), ("Quests done", n["quests"]),
             ("Bugs defeated", n["kills"]), ("Bosses defeated", sum(p["parts"].get("bosses", {}).values())), ("Tokens", n["tokens"]), ("Duped tokens", n["dupes"]),
-            ("Items collected", n["collected"]), ("Planters", n["planters"]), ("Disconnects", n["disconnects"])], thumb="honey")
+            ("Items collected", n["collected"]), ("Planters", n["planters"]), ("Disconnects", n["disconnects"]),
+            *([("Items gained", self.listed(p["items"], 1))] if any(d > 0 for _, d, _ in p["items"]) else []), *([("Items used", self.listed(p["items"], -1))] if any(d < 0 for _, d, _ in p["items"]) else []),
+            *([("Blender", ", ".join(f"{k} {v}" for k, v in blended(p, self.blending.goals())))] if n["blended"] or self.blending.goals() else [])], thumb="honey")
+
+    @staticmethod
+    def listed(items, way):
+        """The items that went up (1) or down (-1), as one line of text."""
+        l = [f"{signed(d)} {k}" for k, d, _ in items if d * way > 0]
+        return ", ".join(l[:12]) + (f" and {len(l) - 12} more" if len(l) > 12 else "")
 
     # reconnecting ---------------------------------------------------------------------------
     @staticmethod
