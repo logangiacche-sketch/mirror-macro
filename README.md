@@ -106,11 +106,12 @@ The simulator plays your settings and the tested ones in the same made-up field.
 
 Collect, Bosses. Mirror stays in front of the boss in a straight line and steps back when it comes closer, always inside the field. Watch the first fight with each one.
 
+- **Kill now:** goes to that boss at once, tries up to 5 times and stops as soon as it is down. It works without turning the boss on. Stop the macro first.
 - **Coconut Crab:** while coconuts fall it leaves the red circles, with the glider when the player is slow. While the crab uses its claws it stays far back and off to one side. As soon as the crab starts to run at it, it leaves early for the other side, never forwards.
 - **Tokens during the fight:** pick which ability tokens are worth walking to, best first. Token Link is at the top.
 - **Loot:** AI Gather collects what the boss leaves for a minute. Set how long.
 - **Amulets** of King Beetle and Stump Snail: keep yours, take the new one, or wait until you choose. While it waits it moves now and then, so the game does not disconnect you.
-- **Stump Snail** keeps its health when you leave, so a fight can take several visits.
+- **Stump Snail** keeps its health when you leave, so a fight can take several visits. With Kill now it stays until the snail is gone, which can take many hours. A try of more than 15 minutes does not count towards the 5, and after a disconnect it joins again and goes on.
 
 ## Machines
 

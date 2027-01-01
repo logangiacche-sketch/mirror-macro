@@ -359,16 +359,17 @@ function bossTokens(name) {
     on.length ? sortable(on, k => h("div.job", {}, h("span.num", {}, on.indexOf(k) + 1), pic(k), h("b", {}, R[k].name)), async l => { await save(p, l); on.splice(0, 99, ...l); redo(); }, "lines") : h("p.note", {}, "None picked: it only keeps its distance."),
     grid(D.boss_tokens, k => on.includes(k), async k => { const l = on.includes(k) ? on.filter(x => x !== k) : [...on, k]; await save(p, l); on.splice(0, 99, ...l); redo(); }, { pic, name: k => R[k].name })]);
 }
+const killNow = n => act(() => api("test", "boss", n), `Going for ${n}. Watch Roblox.`);
 function bosses() {
   const one = (n, b) => {
     const p = `bosses.${n}`, real = b.hourly ? 3600 : b.respawn * (1 - cfg().general.monster_respawn / 100), a = at(p);
-    return card(row(n, `${b.place}, level ${b.level}. ${b.hourly ? "Comes at every full hour" : `Back after ${dur(real)}`}`, wait(`boss:${n}`, b.hourly ? 0 : real), sw(`${p}.enabled`, n, true)), a.enabled && [
+    return card(row(n, `${b.place}, level ${b.level}. ${b.hourly ? "Comes at every full hour" : `Back after ${dur(real)}`}`, wait(`boss:${n}`, b.hourly ? 0 : real), btn("Kill now", () => killNow(n), "", { "data-key": "kill" + n, title: `Goes to ${n} at once and stops when it is down` }), sw(`${p}.enabled`, n, true)), a.enabled && [
       b.fight === "line" && row(named("Tokens during the fight", { help: "Mirror keeps the boss at a safe distance, walks to these tokens, and otherwise steps closer and away in a straight line." }), a.tokens.length ? a.tokens.slice(0, 3).map(k => S.data.ranks[k].name).join(", ") + (a.tokens.length > 3 ? ` and ${a.tokens.length - 3} more` : "") : "None", btn("Choose", () => bossTokens(n), "", { "data-key": "bosstok" + n })),
       b.drops !== false && [toggle(`${p}.loot`, "Pick up loot", { redraw: true }), a.loot && number(`${p}.loot_seconds`, "Collect loot for", "sec", { step: 5 })],
       S.data.amulets.includes(n) && [choose(`${p}.amulet`, "If it leaves an amulet", [["keep", "Keep mine"], ["take", "Take the new one"], ["wait", "Wait for me"]], { redraw: true, help: "Wait for me leaves the question open so that you can compare them. The game does not disconnect you meanwhile." }),
         a.amulet === "wait" && number(`${p}.amulet_minutes`, "Wait up to", "min", { hint: "Then it keeps yours" })],
       number(`${p}.minutes`, "Fight for up to", "min")]); };
-  return [h("p.note", {}, h("span.beta", {}, "Beta"), " Bosses can kill you. Watch the first fight with each one before you leave it alone."), Object.entries(S.data.bosses).map(([n, b]) => one(n, b))];
+  return [h("p.note", {}, h("span.beta", {}, "Beta"), " Bosses can kill you. Watch the first fight with each one before you leave it alone."), h("p.note", {}, "Kill now goes to that boss at once, tries up to 5 times and stops when it is down. For Stump Snail it keeps fighting for hours, until the snail is gone. The switch is for doing it by itself whenever the boss is back."), Object.entries(S.data.bosses).map(([n, b]) => one(n, b))];
 }
 
 // PLANTERS ----------------------------------------------------------------------

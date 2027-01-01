@@ -294,7 +294,7 @@ class Api(Calls):
     def do_test(self, kind, name=""):
         if self._engine.running:
             raise ValueError("Stop the macro before running a test.")
-        if kind not in ("field", "collect", "overlay", "reset", "jelly_way", "machine", "blender") or kind == "machine" and name not in ("printer", "stack", "condenser"):
+        if kind not in ("field", "collect", "overlay", "reset", "jelly_way", "machine", "blender", "boss") or kind == "machine" and name not in ("printer", "stack", "condenser") or kind == "boss" and name not in D.BOSSES:
             raise ValueError("Unknown test.")
         self._engine.start(only=self._engine.test(kind, name))
 

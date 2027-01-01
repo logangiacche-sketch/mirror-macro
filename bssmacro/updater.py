@@ -18,7 +18,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-VERSION = "1.2.5"
+VERSION = "1.2.6"
 REPO = "logangiacche-sketch/mirror-macro"  # owner/name on GitHub
 ROOT = Path(__file__).resolve().parent.parent
 PARTS = "bssmacro", "ui", "README.md", "LICENSE.md"

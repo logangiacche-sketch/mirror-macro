@@ -61,6 +61,9 @@ def quest_named(text, giver="polar"):
     return names[hit[0]] if hit else None
 
 
+KILL_TRIES = 5  # how often Kill now goes to a boss
+LONG_TRY = 900  # seconds after which a try at a boss that keeps its health is not counted: it got weaker
+SAID = "said"  # what a single job returns when it has already told how it went
 BOSSES = ("King Beetle", "Tunnel Bear", "Stump Snail", "Coconut Crab", "Mondo Chick", "Commando Chick", "Vicious Bee", "Windy Bee", "Stick Bug")
 QUEST_MINUTES = 15  # one stay in a field for a quest. It leaves as soon as the quest log says the line is full
 QUEST_LOOK = 60  # seconds between two looks at the quest log in the field, as long as it cannot tell how fast the line fills
@@ -308,8 +311,8 @@ class Engine:
                     raise NotReady(str(e))
                 self.trouble = self.trouble or str(e)  # the first round joins again
             if only:
-                only()
-                self.say("good", "Test finished")
+                if only() != SAID:
+                    self.say("good", "Test finished")
                 return
             on = [x["field"] for x in self.cfg()["gather"]["slots"] if x["enabled"]] if self.cfg()["gather"]["enabled"] else []
             self.say("good", "Macro started", "Gathering in " + ", ".join(on) if on else "Not gathering, only collecting", hook=True, shot=True, pic=on and "field" + on[0])
@@ -346,14 +349,32 @@ class Engine:
             self.stats.spend(self.task, t - self.task_at)
         self.task, self.detail, self.task_at = task, detail, t
 
-    def _one(self):
-        """Pick the most important due job and run it, with retries."""
+    def back_in_game(self):
+        """Join again when the game is gone."""
         if self.trouble or not self.g.hwnd() or self.s.disconnected():
             self.recovering = True
             try:
                 self.reconnect(self.trouble or ("Disconnected from the game" if self.g.hwnd() else "Roblox closed"))
             finally:
                 self.recovering = False
+
+    def lost_game(self, e):
+        """The game window could not be used. When it is only behind another one, wait until you go on. Otherwise the next round joins again."""
+        self.g.release_all()
+        self.at_hive = False
+        if not self.trouble and self.g.hwnd():
+            # the game is fine, we just lost focus: never restart it for that
+            self.w.pause.set()
+            self.say("warn", "Paused", f"{e} Press the pause key to carry on.", hook=True)
+            while self.paused:
+                self._check()
+                time.sleep(0.1)
+            return
+        self.trouble = self.trouble or str(e)
+
+    def _one(self):
+        """Pick the most important due job and run it, with retries."""
+        self.back_in_game()
         job = self.next_job()
         if not job:
             self.set_task("Waiting", self.idle_reason())
@@ -385,17 +406,7 @@ class Engine:
                 if last:
                     break
             except NotReady as e:
-                self.g.release_all()
-                self.at_hive = False
-                if not self.trouble and self.g.hwnd():
-                    # the game is fine, we just lost focus: never restart it for that
-                    self.w.pause.set()
-                    self.say("warn", "Paused", f"{e} Press the pause key to carry on.", hook=True)
-                    while self.paused:
-                        self._check()
-                        time.sleep(0.1)
-                    return
-                self.trouble = self.trouble or str(e)
+                self.lost_game(e)
                 return
         self.skip[key] = self.now() + 600  # leave it alone for a while so other jobs still run
 
@@ -1637,8 +1648,38 @@ class Engine:
             self.reset()
         return not home and not died
 
-    def boss(self, name, again=0):
-        """Go to a boss, stay out of its way while the bees fight, and pick up what it leaves."""
+    def kill(self, name):
+        """Go for one boss right now, again and again until it is down, and then stop."""
+        n, keeps = 1, D.BOSSES[name].get("keeps")
+        while n <= KILL_TRIES:
+            t0, since = self.tick(), self.now()
+            try:
+                self.back_in_game()
+                self.set_task(f"Killing {name}", f"Try {n} of {KILL_TRIES}")
+                down = self.boss(name, now=True)
+            except (Halt, KeyError) as e:
+                self.g.release_all()
+                down = self.bosses.get(name, -1e9) > since  # only the way home went wrong
+                self.stats.add("errors")
+                if not down:
+                    self.say("warn", f"{name}: the try failed", str(e), hook=True, shot=True)
+            except NotReady as e:
+                if self.gave_up:
+                    raise
+                self.lost_game(e)
+                continue  # not the fault of this try
+            if down:
+                self.say("good", f"{name} is down", "Done, so Mirror stopped", hook=True, shot=True)
+                return SAID
+            n = 1 if keeps and self.tick() - t0 > LONG_TRY else n + 1
+            if n <= KILL_TRIES:
+                self.say("info", f"Going to {name} again", f"Try {n} of {KILL_TRIES}", hook=True)
+        self.say("error", f"{name} was not defeated", f"Stopped after {KILL_TRIES} tries", hook=True, shot=True)
+        return SAID
+
+    def boss(self, name, again=0, now=False):
+        """Go to a boss, stay out of its way while the bees fight, and pick up what it leaves. True when it is down.
+        now: you asked for it with Kill now, which does the trying again itself."""
         b, mine = D.BOSSES[name], self.cfg()["bosses"][name]
         key, in_field = f"boss:{name}", b["field"] in D.FIELDS and not b.get("path")
         half = b.get("half") or (D.FIELDS[b["field"]]["half"] if in_field else (5, 5))
@@ -1681,11 +1722,15 @@ class Engine:
         since, died, safe, asked = self.now(), False, None, -9.0
         self.gap, self.gap_at, self.backed = 25.0, self.w.clock(), 0.0  # tiles to a boss that comes after us, and how far we backed off
         won = lambda: self.bosses.get(name, -1e9) > since
+        longest = min(mine["minutes"], b["minutes"] if b["fight"] == "retreat" else 240) * 60
+        if now and b.get("keeps"):  # it has so much health that this takes hours
+            longest = 24 * 3600
+        moved = self.tick()
         if self.cfg()["gather"]["use_dipper"]:
             self.use_tool()
         try:
             died = bool(b.get("path")) and self.fell()  # on the way in
-            while not died and self.tick() - t0 < min(mine["minutes"], b["minutes"] if b["fight"] == "retreat" else 240) * 60 and not won():
+            while not died and self.tick() - t0 < longest and not won():
                 if self.at_hive_prompt():  # nothing near a boss offers that: it woke up at the hive
                     died = True
                     break
@@ -1723,6 +1768,9 @@ class Engine:
                     asked = self.tick()
                     if self.amulet_asked():
                         self.bosses[name] = self.now()
+                if b.get("stay") and self.tick() - moved > 300:  # the game disconnects who does nothing for 20 minutes
+                    moved = self.tick()
+                    self.w.press("jump")
                 n += 1
         finally:
             self.ai.hold([])
@@ -1733,6 +1781,8 @@ class Engine:
             if mine["loot"] and b.get("drops", True):  # tokens do not wait, the amulet question does
                 self.boss_loot(name, b, half, safe, in_field)
             self.answer_amulet(name)
+        elif now:  # the timer stays as it was: it may be there again long after
+            self.say("warn" if died or seen else "info", f"{name} won" if died else f"{name} got away" if seen else f"{name} was not there", b["place"], hook=True)
         elif seen and not died and b.get("enter") and again < 3 and not self.stop_flag.is_set():
             self.say("warn", f"Lost sight of {name}", "Going back to it", hook=True)
             self.reset()
@@ -1741,7 +1791,9 @@ class Engine:
             wait = 1800 if seen and b.get("keeps") else 3600
             self.store.mark(key, self.now() - (0 if b.get("hourly") else b["respawn"] * (1 - self.cfg()["general"]["monster_respawn"] / 100) - wait))
             self.say("warn" if died else "info", f"{name} won" if died else f"{name} got away" if seen else f"{name} was not there", b["place"], hook=True)
+        down = won()
         self.reset()
+        return down
 
     def arm_for(self, name):
         """What AI Gather needs to know for this fight: the boss to stay away from, and the tokens you chose, best first."""
@@ -2835,7 +2887,7 @@ class Engine:
             g = self.cfg()["gather"]
             self.enter(next((s for s in g["slots"] if s["field"] == name), g["field_defaults"][name]))
         jobs = dict(field=field_trip, collect=lambda: self.collect(name), overlay=self.preview, reset=self.reset, jelly_way=self.blending.learn, blender=self.blending.try_route,
-                    machine=lambda: getattr(self.machines, name)())
+                    machine=lambda: getattr(self.machines, name)(), boss=lambda: self.kill(name))
         return jobs[kind]
 
     def preview(self):
