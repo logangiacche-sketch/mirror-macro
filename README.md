@@ -171,7 +171,11 @@ A webhook can only post, so for buttons you make a bot of your own, once:
 3. Paste it in Mirror. The bot comes online. Press Add it to a server and pick a server of your own.
 4. Type `/mirror` there.
 
-The panel starts, pauses and stops the macro, shows a picture of the game, rejoins Roblox, and changes jobs, fields, collecting, bug runs, bosses, the blender queue and the most used numbers. Start also opens Roblox when it is closed. Only you, the owner of the bot, can use it, plus the Discord user IDs you add. The bot cannot read messages and asks for no rights in the server. Mirror has to be open on the computer. Use a bot for one computer only. Anyone with the token can act as your bot, so keep it private. If it gets out, press Reset Token again.
+The panel has the same pages and tabs as Mirror: Gather, Collect, Planters, Quests, Tools, Reports, Settings and the AI Editor, with a button or list for every setting. Start, Pause, Stop and a picture of the game are always at the top, and your items are always at the bottom, with what you gained or used since Start. Start also opens Roblox when it is closed. The overview goes on by itself every 15 seconds while something changes. Other pages change when you press something or when your items were counted, so that a list you have open does not close.
+
+A few things need the computer: dragging on the planter schedule (the panel adds, moves and removes planters with lists), watching the simulator, teaching the AI with a picture, showing the way to the Royal Jelly Shop, loading a file with settings, and the bot token.
+
+Your webhook, private server link and Tad code are never shown in Discord, and only the owner can change them. Everybody in the channel can see the panel, so use a private one. Only you, the owner of the bot, can use it, plus the Discord user IDs you add. The bot cannot read messages and asks for no rights in the server. Mirror has to be open on the computer. Use a bot for one computer only. Anyone with the token can act as your bot, so keep it private. If it gets out, press Reset Token again.
 
 ## Items
 

@@ -200,7 +200,11 @@ class Api(Calls):
         if action == "delete":
             self._store.delete_profile(name)
         else:
+            old = self._store.get()["status"]
             self._store.use_profile(name, create=action == "create")
+            if old["bot_token"] and not self._store.data["status"]["bot_token"]:  # the bot belongs to the computer: it must not go away by switching
+                for k in ("bot_token", "bot_users", "bot"):
+                    self._store.set(f"status.{k}", old[k])
             self._bind_keys()
             self._engine.tad.apply()
             self._bot.apply()
