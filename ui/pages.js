@@ -321,14 +321,14 @@ function collectBoosts() {
     multi("boosted", "Fields to gather in when boosted", all, f => c.boosted_fields[f], (f, v) => save(`collect.boosted_fields.${f}`, v, true), { pic: dot, disabled: !on, none: on ? "No fields yet, click to choose" : "No fields" })),
     card(number("collect.booster_gap", "Wait between boosters", "min", { help: "A field boost lasts 15 minutes. Waiting 15 between boosters stops them from overlapping." }))];
 }
-const MATCH = { mm_basic: "Basic", mm_mega: "Mega", mm_night: "Night", mm_extreme: "Extreme", mm_winter: "Winter" };
+const MATCH = { mm_basic: "Basic", mm_mega: "Mega", mm_extreme: "Extreme", mm_winter: "Winter" };
 function memory() {
   const L = cfg().collect.memory.loot, items = S.data.memory_items, set = to => (i, v) => save(`collect.memory.loot.${i}`, v ? to : "normal", true);
   const game = k => {
     const v = S.data.collect[k], pool = S.data.memory[k], p = `collect.memory.games.${k}`, on = i => at(p)[i] && L[i] !== "off", n = pool.filter(on).length;
     const settings = () => sheet(`${v.name} loot`, redo => [h("p.note", {}, "Click what you want. The rest is only matched when nothing else is left."), grid(pool, on, async i => { if (L[i] === "off") return toast(`${i} is off for every game, in Settings.`, true); await save(`${p}.${i}`, !at(p)[i]); redo(); }, { note: i => L[i] === "off" ? "Off everywhere" : L[i] === "first" ? "First" : null }),
       h("div.acts", {}, btn("All", async () => { await save(p, Object.fromEntries(pool.map(i => [i, true]))); redo(); }, "bare"), btn("None", async () => { await save(p, Object.fromEntries(pool.map(i => [i, false]))); redo(); }, "bare"))]);
-    return card(row(v.name, `Every ${every(v.cooldown)}. Needs ${v.need}`, cooldown(k, v.cooldown), sw(`collect.items.${k}.enabled`, v.name)), row("Loot", `${n} of ${pool.length} on`, btn("Settings", settings, "", { "data-key": "loot" + k })),
+    return card(row(v.name, `${v.gives}. Every ${every(v.cooldown)}. Needs ${v.need}`, cooldown(k, v.cooldown), sw(`collect.items.${k}.enabled`, v.name)), row("Loot", `${n} of ${pool.length} on`, btn("Settings", settings, "", { "data-key": "loot" + k })),
       row("Test", "Goes there and plays it", btn("Try it", () => test("collect", k)), btn("I just played it", () => setJob(k, false), "bare")));
   };
   return mini("mm", [["settings", "Settings", () => [h("p.note", {}, "For every Memory Match."), card(h("div.pickrow", {}, h("b", {}, "Priority loot"), h("span.note", {}, "Matched first"), multi("mmfirst", "Priority loot", items, i => L[i] === "first", set("first"), { pic: i => art(i) })), h("div.pickrow", {}, h("b", {}, "Disabled loot"), h("span.note", {}, "Left alone, unless nothing else is left"), multi("mmoff", "Disabled loot", items, i => L[i] === "off", set("off"), { pic: i => art(i) })))]],
@@ -526,7 +526,7 @@ function bonusPage() {
   paint();
   const full = !P().auto && P().slots.every(s => s.length), any = Object.keys(W).some(on);
   return [h("section.card", {}, toggle("planters.loot_schedule", "Grow bonus items", { redraw: true, hint: P().auto ? "Uses one of the three slots for what you tick below" : "Uses a slot with nothing on its track", help: "These planters are certain to give the item when they are fully grown in certain fields, some only in the right order. Mirror grows what you tick step by step and waits until each one can pay again." })),
-    P().loot_schedule && full && any && h("p.note.warn", {}, "All three slots have planters in them, so these wait until one is empty. You can also put an item on the track with its gear."),
+    P().loot_schedule && full && any && h("p.note.warn", {}, "All three slots have planters in them, so these wait until one is empty."),
     h("div.bonusgrid", {}, shelf, panel), h("p.note", {}, "Point at a planter's name for its fields and cooldown. A ? means nobody has measured that cooldown. From the Bee Swarm Simulator wiki.")];
 }
 function planterSettings() {
@@ -542,8 +542,8 @@ function planterSettings() {
 
 // QUESTS --------------------------------------------------------------------------
 const giver = k => () => {
-  const Q = S.data.quests[k], p = `quests.${k}`, bee = k !== "polar", kinds = { kill: "Kill", feed: "Feed", booster: "Use booster:", ant: "Ant", rage: "Collect rage", petals: "Bloom petals:", goo: "Goo,", color: "Gather", any: "Gather in", collect: "Gather" };
-  return [S.ocr && h("p.note.warn", {}, S.ocr), card(toggle(`${p}.enabled`, `${Q.name} quests`, { hint: Q.need, redraw: true }), live(h("div"), (s, el) => { const c = s.quests?.[k], done = s.stats.parts.quests?.[Q.name] || 0; el.replaceChildren(row(c ? c.name : "Current quest", c ? c.rows.map(([a, b, d]) => `${d ? "✓ " : ""}${kinds[a] || ""} ${b}`).join(", ") || "Will pick one up" : "Read when the macro runs", h("span.unit", {}, `${done} done`))); }),
+  const Q = S.data.quests[k], p = `quests.${k}`, bee = k !== "polar", kinds = { kill: "Kill", feed: "Feed", booster: "Use booster:", ant: "Ant", rage: "Collect rage", petals: "Bloom petals:", goo: "Goo in", color: "Gather", any: "Gather in", collect: "Gather" };
+  return [S.ocr && h("p.note.warn", {}, S.ocr), card(toggle(`${p}.enabled`, `${Q.name} quests`, { hint: Q.need, redraw: true }), live(h("div"), (s, el) => { const c = s.quests?.[k], done = s.stats.parts.quests?.[Q.name] || 0; el.replaceChildren(row(c ? c.name : "Current quest", c ? c.rows.map(([a, b, d]) => `${d ? "✓ " : ""}${kinds[a] || ""} ${a === "goo" && !S.data.fields[b] ? `any ${b} field` : b}`).join(", ") || "Will pick one up" : "Read when the macro runs", h("span.unit", {}, `${done} done`))); }),
       toggle(`${p}.gather_interrupt`, "Gather interrupt", { help: "Leaves the field you are gathering in for this quest. Off waits until that field is done." }), orderRow(k)),
     bee && card(toggle(`${p}.gumdrops`, "Use gumdrops", { help: "Goo quests need gumdrops. Uses the ones in your hotbar, so set their slot in Gather, Boosts." }), toggle(`${p}.buy_ant_pass`, "Buy ant pass", { help: "Uses the free pass when there is one. With this on it buys one for 10 tickets when you have none." }), k === "riley" && toggle(`${p}.ant_challenge`, "Ant Challenge for rage tokens", { help: "Runs the Ant Challenge to get rage tokens, which come quickly there. Off collects them while gathering." }), toggle(`${p}.feed`, `Feed ${k === "bucko" ? "blueberries" : "strawberries"}`, { help: "Picnic quests ask you to feed berries to a bee. This uses the ones in your inventory." })),
     card(h("p.note", {}, "Skip these quests", help("When it gets one of these it leaves it alone and works on other things. The giver keeps the quest until you finish it yourself.")), chips(`${p}.skip`, Q.list))];
@@ -613,7 +613,7 @@ function blenderPage() {
 // REPORTS AND SETTINGS --------------------------------------------------------------
 const itemPic = k => { const i = art(k); i.onerror = () => { i.style.visibility = "hidden"; }; return i; };
 /** What the inventory gained and lost since Start, with the number you have now. */
-const itemsCard = () => card(toggle("status.items", "Track my items", { redraw: true, hint: "Looks in your inventory while your bees make honey", help: "It reads one page at a time in the pauses that making honey has anyway, about every 10 minutes. It never leaves a field for it, and stops when the backpack is empty. The window of the game has to be at least 1060 wide." }),
+const itemsCard = () => card(toggle("status.items", "Track my items", { redraw: true, hint: "Looks in your inventory while your bees make honey", help: "It reads one page at a time in the pauses that making honey has anyway, about every 20 minutes. It never leaves a field for it, and the inventory opens only once each time. The window of the game has to be at least 1060 wide." }),
   live(h("div"), (s, el) => { const l = s.stats.items, key = JSON.stringify([l, s.stats.items_at, cfg().status.items]); if (el.key === key) return; el.key = key;
     el.replaceChildren(l.length ? h("div.gains", {}, l.map(([k, d, now]) => h("div", { class: d > 0 ? "up" : "down", title: `${k}: you have ${now.toLocaleString()}` }, itemPic(k), h("span", {}, k), h("b", {}, `${d > 0 ? "+" : "−"}${Math.abs(d).toLocaleString()}`)))) : h("p.note", {}, !cfg().status.items ? "Off." : s.stats.items_at ? "Counted. Nothing gained or used yet." : "Counted the first time your bees make honey after you press Start.")); }));
 /** How far the blender queue is, and the parts that were made for it. */

@@ -10,7 +10,7 @@ from pathlib import Path
 from . import data as D
 
 LINE = re.compile(rb"! Joining game '[^']*' place (\d+)|(has been disconnected with reason|returnToLuaApp: \(stage:UGCGame\))")
-  # "Client:Disconnect" also comes seconds after joining another server, from the old one
+# "Client:Disconnect" also comes seconds after joining another server, from the old one
 
 
 class GameLog:

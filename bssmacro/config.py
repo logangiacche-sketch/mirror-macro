@@ -114,7 +114,7 @@ CHOICES = {
     r"gather\.balloon_mode": ["smart", "always", "after_gather"], r"ai\.detector": ["builtin", "onnx"],
     r"ai\.hive": list(D.HIVES),
     r".*\.trigger": ["gather_start", "gather_minute", "interval", "at_hive", "attacking", "backpack", "boosted", "quest"],
-    r"blender\.ticket_for": ["all", "ten"],     r"machines\.printer\.egg": ["Basic", "Silver", "Gold", "Diamond", "Mythic"], r"tad\.role": ["main", "alt"], r"tad\.alone": ["own", "wait"], r"bosses\..*\.amulet": ["keep", "take", "wait"], r"planters\.harvest": ["full", "interval"], r"planters\.smoking": ["harvest", "hold", "stop"],
+    r"blender\.ticket_for": ["all", "ten"], r"machines\.printer\.egg": ["Basic", "Silver", "Gold", "Diamond", "Mythic"], r"tad\.role": ["main", "alt"], r"tad\.alone": ["own", "wait"], r"bosses\..*\.amulet": ["keep", "take", "wait"], r"planters\.harvest": ["full", "interval"], r"planters\.smoking": ["harvest", "hold", "stop"],
     r"appearance\.theme": ["dark", "light", "system"], r"appearance\.accent": ["mint", "gold", "sky", "rose"],
     r".*\.location": D.LOCATIONS, r"gather\.sprinkler": list(D.SPRINKLERS),
 }

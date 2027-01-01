@@ -109,6 +109,7 @@ class Engine:
         self.ocr = Ocr()
         self.s = Screen(game, self.ocr)
         self.w = Walker(game, self.s, self.cfg, self._check)
+        self.w.use_tool = self.use_tool
         self.up_at = -1e9  # when the player last woke up at the hive
         self.deaths = 0  # in a row, in the field it is gathering in
         self.missed = set()  # fields whose way home did not end at the hive
@@ -750,7 +751,8 @@ class Engine:
         t0, idle = self.tick(), self.tick()
         self.set_detail("Converting backpack")
         self.say("info", "Converting", f"Backpack {start_bag:.0f}%" + (" and the balloon" if balloon else ""), hook=True, pic="honey")
-        if balloon or start_bag >= 15:  # long enough to look through the inventory meanwhile
+        self.close_bee()  # it may hide the prompt
+        if balloon or start_bag >= 15 or self.blending.stale():  # long enough to look through the inventory meanwhile
             self.items.begin()
         phase = "bag"
         while self.tick() - t0 < (900 if balloon else 300):
@@ -1106,7 +1108,7 @@ class Engine:
                 pictured[0] = now
                 self.rate_photo(slot["field"], el)
             if gset["use_dipper"] and not self.g.mouse_held:
-                self.g.mouse(True)
+                self.use_tool()
             if self.s.honey_active(c["general"]["hive_bees"]) or self.s.last_bag >= 99:
                 honey_at = now
             full_at = (full_at or now) if self.s.last_bag >= slot["backpack"] else None
@@ -1567,7 +1569,7 @@ class Engine:
         self.ai.policy.storm = storm
         t0, last = self.tick(), self.tick()
         if self.cfg()["gather"]["use_dipper"]:
-            self.g.mouse(True)
+            self.use_tool()
         sweep = patterns.build("Snake", 26, 36, 2)
         try:
             while self.tick() - t0 < seconds:
@@ -1591,7 +1593,7 @@ class Engine:
         self.w.press("cam_up", 2)
         t0, seen, last, run, died = self.tick(), False, self.tick(), 0, False
         if self.cfg()["gather"]["use_dipper"]:
-            self.g.mouse(True)
+            self.use_tool()
         try:
             while self.tick() - t0 < 60:
                 if self.at_hive_prompt():  # nothing in a field offers that: it woke up at the hive
@@ -1680,7 +1682,7 @@ class Engine:
         self.gap, self.gap_at, self.backed = 25.0, self.w.clock(), 0.0  # tiles to a boss that comes after us, and how far we backed off
         won = lambda: self.bosses.get(name, -1e9) > since
         if self.cfg()["gather"]["use_dipper"]:
-            self.g.mouse(True)
+            self.use_tool()
         try:
             died = bool(b.get("path")) and self.fell()  # on the way in
             while not died and self.tick() - t0 < min(mine["minutes"], b["minutes"] if b["fight"] == "retreat" else 240) * 60 and not won():
@@ -1846,15 +1848,43 @@ class Engine:
     # menus -------------------------------------------------------------------------
     MENU = {"itemmenu": 30, "questlog": 85}
 
+    def use_tool(self):
+        """Hold the mouse down to use the tool. A click on a bee opens its window, so first the mouse goes to the bottom left:
+        that is the ground between the player and the camera, where hardly any bee flies."""
+        if not self.w.locked:  # with shift lock the game keeps the mouse in the middle, and moving it would turn the camera
+            self.g.move(160, self.s.size()[1] - 60)
+        self.g.mouse(True)
+
+    def close_bee(self):
+        """Close the window of a bee that was clicked by accident. True when there was one."""
+        for n in range(3):
+            at = self.s.bee_window()
+            if not at:
+                return n > 0
+            locked, held = self.w.locked, self.g.mouse_held
+            if held:
+                self.g.mouse(False)
+            if locked:  # the mouse cannot leave the middle then
+                self.w.shift_lock(False)
+            self.g.click(*at)
+            self.w.rest(0.3)
+            if locked:
+                self.w.shift_lock(True)
+            if held:
+                self.use_tool()
+        return True
+
     def menu(self, name):
         """Open one left-side menu, or close them all with None."""
         off = self.s.offset
+        self.close_bee()
         for _ in range(4):
             now = self.s.open_menu()
             if now == name:
                 return True
             if now == "other":  # opening the inventory closes any other menu
                 now = "itemmenu" if name is None else name
+            lit = self.s.lit_menu()
             self.g.click(self.MENU[name or now], off + 120)  # the button of the open menu closes it
             self.g.move(450, off + 100)
             for _ in range(8):  # the panel slides in or out
@@ -1862,6 +1892,8 @@ class Engine:
                 if self.s.open_menu() == name:
                     self.w.rest(0.15)
                     return True
+            if name and lit != name and self.s.lit_menu() == name:  # its button went on, so it is open. Another click would only close it again
+                return True
         return False
 
     def list_view(self):
@@ -2210,7 +2242,7 @@ class Engine:
         for kind, what, _ in sorted(rows, key=order):
             petals, there = D.petal_row(what, bees) if kind == "petals" else (None, None)
             field = dict(collect=what, petals=there, any=self.quest_field(None, bees) or D.color_field(color or "white", bees), rage=D.color_field("red", bees),
-                         color=(self.quest_field(what, bees) or D.color_field(what, bees)) if kind == "color" else None, goo=D.color_field(what, bees) if kind == "goo" else None).get(kind)
+                         color=(self.quest_field(what, bees) or D.color_field(what, bees)) if kind == "color" else None, goo=(what if what in D.FIELDS else D.color_field(what, bees)) if kind == "goo" else None).get(kind)
             if kind == "goo" and not q["gumdrops"]:
                 continue
             if field:
@@ -2389,6 +2421,7 @@ class Engine:
                     break
                 self.g.click(w // 2, int(h * 0.76))
                 self.w.rest(0.18)
+            self.close_bee()  # one that flew by where the dialogue was a moment ago
         if st["name"]:
             st["handed"] = st["name"]  # whether that worked shows in the quest log
         else:
@@ -2465,7 +2498,7 @@ class Engine:
         self.w.walk(3, ["right", "forward"])
         self.w.walk(1, ["forward"])
         t0 = self.tick()
-        self.g.mouse(True)
+        self.use_tool()
         try:
             while self.tick() - t0 < 320 and not self.keep_amulet():
                 self.w.rest(1)

@@ -108,10 +108,9 @@ COLLECT = {
                    grid=[4, 4]),
     "mm_mega": _c("Mega Memory Match", "memory", "megamm", 4 * H, "4x4 board, 500,000 honey", "Badge Bearer's Guild",
                   grid=[4, 4]),
-    "mm_night": _c("Night Memory Match", "memory", "nightmm", 8 * H, "4x4 board, night only", "Night time", grid=[4, 4]),
-    "mm_extreme": _c("Extreme Memory Match", "memory", "extrememm", 8 * H, "5x4 board, best rewards", "35 bee zone",
+    "mm_extreme": _c("Extreme Memory Match", "memory", "extrememm", 8 * H, "5x4 board, 25,000,000 honey", "35 bee zone",
                      grid=[5, 4]),
-    "mm_winter": _c("Winter Memory Match", "memory", "wintermm", 4 * H, "5x4 board, Beesmas only", "Beesmas",
+    "mm_winter": _c("Winter Memory Match", "memory", "wintermm", 4 * H, "5x4 board, 100 Snowflakes", "Beesmas and Spirit Bear's quest",
                     grid=[5, 4], beesmas=True),
     # misc
     "honeystorm": _c("Honeystorm", "misc", "honeystorm", 4 * H, "20 seconds of honey and ticket tokens",
@@ -119,7 +118,7 @@ COLLECT = {
     # Beesmas
     "stockings": _c("Stockings", "beesmas", "stockings", 1 * H, "1 beequip and 2 items", "Brown Bear's quest", tokens=True),
     "feast": _c("Beesmas Feast", "beesmas", "feast", 90 * M, "Bond, treats, Bitterberries", "Polar Bear's quest", tokens=True),
-    "samovar": _c("Samovar", "beesmas", "samovar", 6 * H, "Nectar and Honeysuckle", "Dapper Bear's quest", tokens=True),
+    "samovar": _c("Samovar", "beesmas", "samovar", 6 * H, "Nectar, Honeysuckle and blender items", "Dapper Bear's quest", tokens=True),
     "snow_machine": _c("Snow Machine", "beesmas", "snowmachine", 2 * H, "30 second snowstorm of tokens",
                        "Bucko Bee's quest", tokens=True, storm=30),
     "candles": _c("Honeyday Candles", "beesmas", "candles", 4 * H, "3 red bees and 3 waxes", "Riley Bee's quest", tokens=True),
@@ -144,7 +143,7 @@ PLANTERS = {  # base growth hours, one-time use
     "Paper": dict(name="Paper Planter", hours=1, single=True),
     "Ticket": dict(name="Ticket Planter", hours=2, single=True),
     "Festive": dict(name="Festive Planter", hours=4, single=True),
-    "Sticker": dict(name="Sticker Planter", hours=10, single=True),
+    "Sticker": dict(name="Sticker Planter", hours=3, single=True),
     "Plastic": dict(name="Plastic Planter", hours=2, single=False),
     "Candy": dict(name="Candy Planter", hours=4, single=False),
     "RedClay": dict(name="Red Clay Planter", hours=6, single=False),
@@ -205,7 +204,7 @@ def _q(text):
     return out
 
 
-# any: gather anywhere. color: in a red or blue field. goo: the same with gumdrops. booster: use the HQ booster.
+# any: gather anywhere. color: in a red or blue field. goo: with gumdrops, in a field of that colour or in the one that is named. booster: use the HQ booster.
 # feed: berries for a bee. ant: Ant Challenge. rage: collect Rage tokens. petals: bloom petals of a colour, anywhere or in one field.
 QUEST_KINDS = ("any", "color", "goo", "booster", "feed", "ant", "rage", "petals", "kill")
 BUCKO_QUESTS = _q("""
@@ -213,11 +212,11 @@ BUCKO_QUESTS = _q("""
     Bamboo: Bamboo
     Bombard: any field, kill Rhino Beetle, ant challenge, ant challenge
     Booster: any field, booster blue
-    Clean-Up: Blue Flower, Bamboo, Pine Tree
+    Clean-Up: goo Blue Flower, goo Bamboo, goo Pine Tree
     Extraction: Clover, Cactus, Pumpkin
     Flowers: Blue Flower
     Goo: goo blue
-    Medley: any field, Bamboo, Pine Tree
+    Medley: any field, goo Bamboo, Pine Tree
     Picnic: Blue Flower, color blue, feed Blueberry, ant challenge, ant challenge
     Pine Trees: Pine Tree
     Pollen: color blue
@@ -229,10 +228,10 @@ BUCKO_QUESTS = _q("""
 RILEY_QUESTS = _q("""
     Abilities: any field
     Booster: any field, booster red
-    Clean-Up: Mushroom, Strawberry, Rose
+    Clean-Up: goo Mushroom, goo Strawberry, goo Rose
     Extraction: Clover, Cactus, Pumpkin
     Goo: goo red
-    Medley: any field, Strawberry, Rose
+    Medley: any field, goo Strawberry, Rose
     Mushrooms: Mushroom
     Picnic: Mushroom, Strawberry, feed Strawberry, ant challenge
     Pollen: color red
@@ -258,7 +257,7 @@ def color_field(color, bees):
 
 # where most blooms of a colour grow, by bees in the hive
 PETAL_FIELDS = {"blue": COLOR_FIELDS["blue"], "red": [(15, "Rose"), (5, "Strawberry"), (0, "Mushroom")], "white": [(5, "Spider"), (0, "Dandelion")],
-                "cyan": [(15, "Pumpkin"), (0, "Blue Flower")], "green": [(0, "Clover")], "pink": [(5, "Strawberry"), (0, "Sunflower")]}
+                "cyan": [(15, "Pumpkin"), (5, "Bamboo"), (0, "Blue Flower")], "green": [(0, "Clover")], "pink": [(5, "Strawberry"), (0, "Sunflower")]}
 
 
 def petal_row(what, bees):
@@ -272,10 +271,9 @@ _BASIC = ["Royal Jelly", "Ticket", "Treat", "Sunflower Seed", "Pineapple", "Blue
           "Micro-Converter", "Field Dice", "Oil", "Enzymes", "Glitter"]
 MEMORY = {
     "mm_basic": _BASIC, "mm_mega": [*_BASIC, "Glue", "Coconut", "Star Jelly"],
-    "mm_night": ["Moon Charm", "Magic Bean", "Glitter", "Oil", "Enzymes", "Micro-Converter", "Star Jelly", "Stinger", "Ticket", "Treat", "Honeysuckle", "Field Dice", "Night Bell", "Star Treat"],
     "mm_extreme": ["Star Jelly", "Royal Jelly", "Ticket", "Treat", "Sunflower Seed", "Pineapple", "Blueberry", "Strawberry", "Gumdrops", "Jelly Beans", "Coconut", "Magic Bean", "Oil", "Enzymes",
                    "Red Extract", "Blue Extract", "Tropical Drink", "Glitter", "Micro-Converter", "Stinger", "Cloud Vial", "Honeysuckle", "Gold Egg", "Diamond Egg", "Star Treat"],
-    "mm_winter": ["Snowflake", "Festive Bean", "Gingerbread Bear", "Star Jelly", "Ticket", "Gumdrops", "Jelly Beans", "Magic Bean", "Oil", "Enzymes", "Tropical Drink", "Super Smoothie", "Glitter",
+    "mm_winter": ["Festive Bean", "Gingerbread Bear", "Star Jelly", "Ticket", "Gumdrops", "Jelly Beans", "Magic Bean", "Oil", "Enzymes", "Tropical Drink", "Super Smoothie", "Glitter",
                   "Micro-Converter", "Field Dice", "Smooth Dice", "Honeysuckle", "Night Bell", "Soft Wax", "Hard Wax", "Swirled Wax", "Silver Egg", "Gold Egg", "Diamond Egg", "Star Treat"],
 }
 MEMORY_ITEMS = list(dict.fromkeys(i for v in MEMORY.values() for i in v))

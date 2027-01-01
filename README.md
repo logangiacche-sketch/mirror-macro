@@ -161,7 +161,7 @@ Paste a webhook link on Reports, Discord, and updates are on. The live feed is o
 
 ## Items
 
-While your bees make honey at the hive, Mirror looks through your inventory one page at a time and compares it with what you had at Start. Reports, Overview shows what you gained and used, and so do the Discord reports. It never leaves a field for this and stops as soon as the backpack is empty; the next visit goes on from there. The game window has to be at least 1060 wide. Planters are not counted. Switch it off with Track my items.
+While your bees make honey at the hive, Mirror looks through your inventory one page at a time and compares it with what you had at Start. Reports, Overview shows what you gained and used, and so do the Discord reports. It never leaves a field for this. It opens the inventory once about every 20 minutes and reads the whole list in one go, which can take up to half a minute longer than making the honey. The game window has to be at least 1060 wide. Planters are not counted. Switch it off with Track my items.
 
 ## Getting back in
 

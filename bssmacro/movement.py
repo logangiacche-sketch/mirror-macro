@@ -58,6 +58,7 @@ class Walker:
         self.pause = threading.Event()
         self.paused_for = self.counted = 0.0
         self.learn_slot = None  # called with the hive slot, when the next trip should find out which one is ours
+        self.use_tool = lambda: game.mouse(True)  # holds the mouse down, which uses the tool
         self.early = None  # how many tiles before its end the next trip stops, with the camera turned for a fight
         self.at_pad = None  # called while standing at the red cannon, before it is fired
         self.pace = 1.0  # how much further it really gets than the icons say, learned from the edges of the field
@@ -89,7 +90,7 @@ class Walker:
         for k in held:
             self.g.down(k)
         if mouse:
-            self.g.mouse(True)
+            self.use_tool()
 
     def rest(self, seconds):
         end = self.clock() + seconds

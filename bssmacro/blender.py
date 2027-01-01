@@ -280,10 +280,17 @@ class Blending:
 
     def __init__(self, engine):
         self.e = engine
+        self.fetched = False  # something came from a dispenser since the last count
 
     @property
     def b(self):
         return fresh(self.e.store.state)
+
+    def stale(self):
+        """Whether the supplies have to be counted before the queue can go on."""
+        e, b = self.e, self.b
+        return bool(e.cfg()["blender"]["enabled"] and e.ocr.engine and (b["making"] or any(left(q) for q in b["queue"]))
+                    and e.now() - b["counted"] > RECOUNT and e.now() >= max(e.skip.get("blend_count", 0), b["hold"].get("blend_count", 0)))
 
     def step(self):
         """The next job as (key, label, function), or None."""
@@ -296,6 +303,8 @@ class Blending:
             return "blend_count", "Counting blender supplies", self.count
         busy = b["making"] and b["making"]["until"] > now
         job = next_job(b, now, self.can, cfg["tickets"])
+        if self.fetched and not (job and job[0] == "get" and self.near_by(job[1])) and ok("blend_count"):  # first to all dispensers that are ready, then one look
+            return "blend_count", "Counting blender supplies", self.count
         craft = job[1:] if job and job[0] == "craft" else None
         if not busy and (b["making"] or craft) and ok("blend"):
             return "blend", f"Blender: {NAMES[craft[0]]}" if craft else "Emptying the blender", self.blend
@@ -304,12 +313,15 @@ class Blending:
         lack = job[1]
         if "royal_jelly" in lack:
             return "jelly", f"Buying {jelly_to_buy(b, cfg, now):,} Royal Jelly", self.buy
-        for k in lack:
-            use = RAW[k][1].get("use")
-            if use and self.usable(use):
-                return "use:" + use, f"Blender supplies: {D.COLLECT[use]['name']}", lambda use=use: self.dispense(use)
+        use = self.near_by(lack)
+        if use:
+            return "use:" + use, f"Blender supplies: {D.COLLECT[use]['name']}", lambda: self.dispense(use)
         k = max(lack, key=lack.get)
         return "blend_gather:" + k, f"Blender supplies: {lack[k]:,} {NAMES[k]}", lambda: self.gather(k, lack[k])
+
+    def near_by(self, lack):
+        """A dispenser that is ready and gives one of these, or None."""
+        return next((u for k in lack if (u := RAW[k][1].get("use")) and self.usable(u)), None)
 
     def usable(self, use):
         e = self.e
@@ -331,14 +343,17 @@ class Blending:
 
     def dispense(self, use):
         self.e.collect(use)
-        self.b["counted"] = 0.0
+        self.fetched = True
 
     def gather(self, k, n):
         e = self.e
         field = RAW[k][1]["field"]
         slot = dict(e.cfg()["gather"]["field_defaults"][field], mode="ai")
-        e.gather(slot, e.cfg()["blender"]["minutes"], f"{n:,} {NAMES[k]} needed for the blender", stop=self.called_away, need=self.tokens(k))  # nothing goes before the queue
-        self.b["counted"] = 0.0
+
+        def stop():
+            self.b["counted"] = 0.0  # what it picks up here is counted while the bees make honey afterwards, so the inventory opens once
+            return self.called_away()
+        e.gather(slot, e.cfg()["blender"]["minutes"], f"{n:,} {NAMES[k]} needed for the blender", stop=stop, need=self.tokens(k))  # nothing goes before the queue
 
     def called_away(self):
         """Why to stop gathering supplies early, or None."""
@@ -361,18 +376,21 @@ class Blending:
         if not e.at_hive:
             e.reset()
         want = {k for q in b["queue"] for k in _parts(q["item"])}
-        self.take_stock(want, *self.read_stock(want))
+        if not e.items.count():  # that reads everything at once, for the report as well
+            self.take_stock(want, *self.read_stock(want))
         e.say("info", "Counted blender supplies", ", ".join(f"{b['stock'].get(k, 0):,} {NAMES[k]}" for k in sorted(want))[:300])
 
-    def heard(self, names, seen):
-        """The whole inventory was just read while making honey: {name: amount}, and every name in it."""
+    def heard(self, names, seen, sure=False):
+        """The whole inventory was just read: {name: amount}, and every name in it. sure: it was opened for this, so what could
+        not be read now will not be read a second time either."""
         b = self.b
         want = {k for q in b["queue"] for k in _parts(q["item"])}
-        if self.e.cfg()["blender"]["enabled"] and want and all(NAMES[k] in names or NAMES[k] not in seen for k in want):
+        if self.e.cfg()["blender"]["enabled"] and want and (sure or all(NAMES[k] in names or NAMES[k] not in seen for k in want)):
             self.take_stock(want, {k: names[NAMES[k]] for k in want if NAMES[k] in names}, {k for k in want if NAMES[k] in seen})
 
     def take_stock(self, want, got, seen):
         e, b = self.e, self.b
+        self.fetched = False
         for k in want:
             if k in got:
                 b["stock"][k] = got[k]

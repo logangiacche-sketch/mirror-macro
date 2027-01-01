@@ -1,7 +1,7 @@
 """What you gained and used since Start, read from the inventory while your bees make honey.
 
-Nothing waits for this. Each look is one page of the inventory, taken in a pause that converting has anyway. When the
-backpack is empty before the end of the list, the next visit to the hive goes on from there.
+Each look is one page of the inventory, taken in a pause that converting has anyway. When the backpack is empty before the
+end of the list, the rest is read right away, so that the inventory opens and closes only once in EVERY seconds.
 """
 import re
 
@@ -10,7 +10,8 @@ import cv2
 from .movement import Halt
 from .vision import read_amount, same_page
 
-EVERY = 600  # seconds between two rounds through the whole inventory
+EVERY = 1200  # seconds between two rounds through the whole inventory
+REST = 30  # seconds the end of a round may take after the last honey was made
 STEP = 3  # turns of the wheel from one page to the next, so every item is on several pages
 NARROW = 1060  # in a window smaller than this the inventory would cover the prompt that converting looks at
 # planters are left out: Mirror puts those down and picks them up all the time
@@ -63,13 +64,31 @@ class Items:
     # reading ------------------------------------------------------------------
     def wanted(self):
         e = self.e
-        return bool(self.failed < 2 and e.cfg()["status"]["items"] and e.ocr.engine and e.now() - self.ended >= EVERY and e.s.size()[0] >= NARROW)
+        due = e.cfg()["status"]["items"] and e.now() - self.ended >= EVERY or e.blending.stale()
+        return bool(due and self.failed < 2 and e.ocr.engine and e.s.size()[0] >= NARROW)
 
     def begin(self):
         """Called when converting starts and will take a while."""
         self.busy, self.open = self.wanted(), False
+        if self.busy and self.e.blending.stale():
+            self._round()  # the blender needs the whole list as it is now, not half of it from before
 
-    busy = False
+    busy = counting = False
+
+    def count(self):
+        """Read the whole inventory right now, for the blender. False when that did not work, or not in a window this small."""
+        e = self.e
+        if self.failed > 1 or e.s.size()[0] < NARROW:
+            return False
+        self._round()
+        self.busy, self.open, self.counting, rounds = True, False, True, self.rounds
+        try:
+            while self.look():
+                pass
+        finally:
+            self.counting = False
+            self.close()
+        return self.rounds > rounds
 
     def look(self):
         """One short step. False when there is nothing to do, so the caller waits by itself."""
@@ -127,10 +146,16 @@ class Items:
             self.reads.setdefault(name, []).append(n)
 
     def end(self):
-        """Converting is over: keep what was read, and close the inventory."""
+        """Converting is over: read the rest, keep it, and close the inventory."""
+        t0 = self.e.now()
+        while self.open and self.busy and self.e.now() - t0 < REST and not self.e.hurry():
+            self.look()
         if self.busy and self.open and self.turns:
-            self.whole = False
+            self.whole, self.ended = False, self.e.now()  # the next round goes on from here
             self._take()
+        self.close()
+
+    def close(self):
         self.busy = False
         if self.open:
             self.open = False
@@ -163,7 +188,7 @@ class Items:
             if self.missed[name] > 1:  # gone from the list two rounds in a row
                 self.now[name] = 0
         if self.whole:  # read from top to bottom just now, so the blender needs no count of its own
-            self.e.blending.heard(got, self.seen)
+            self.e.blending.heard(got, self.seen, self.counting)
         self.rounds, self.ended, self.busy = self.rounds + 1, self.e.now(), False
         self.e.store.state["items"] = dict(self.now)
         self.e.store.save_state()
@@ -171,4 +196,6 @@ class Items:
         self._round()
 
     def _tell(self):
+        if not self.e.cfg()["status"]["items"]:
+            return
         self.e.stats.found({k: (self.first[k], self.now[k]) for k in self.now if k in self.first}, self.e.now())

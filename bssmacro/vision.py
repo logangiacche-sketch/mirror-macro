@@ -671,6 +671,27 @@ class Screen:
         b, _, r = np.median(a[78:88, 5:300], axis=(0, 1))  # both look lit over a white background: the quest log is blue
         return "questlog" if b - r > 35 else "itemmenu"
 
+    def lit_menu(self):
+        """The menu whose button is lit while the other one is not: that one is open, whatever is behind its panel."""
+        a = self.g.grab(0, self.offset + 72, 440, 90)
+        item, log = (float(a[y0:y1, x0:x1].min(axis=2).mean()) > 252 for x0, x1, y0, y1 in ((24, 36, 40, 50), (66, 72, 30, 50)))
+        return None if item == log else "itemmenu" if item else "questlog"
+
+    def bee_window(self):
+        """Where the red cross is of the window that shows when a bee is clicked, or None. It can be anywhere on the screen."""
+        a = self.g.grab()
+        red = near(a, (52, 62, 224), 10).astype(np.uint8)
+        red[:self.offset] = 0
+        for x, y, w, h, n in cv2.connectedComponentsWithStats(red)[2][1:]:
+            if not (24 <= w <= 70 and 24 <= h <= 70 and 0.75 < w / h < 1.35 and n > 0.55 * w * h):
+                continue
+            bar = near(a[y + h // 5:y + h * 4 // 5, x + w + w // 5:x + w * 6], (93, 232, 255), 14)  # the name of the bee, on yellow
+            dark = near(a[y + h * 5 // 4:y + h * 2, x:x + w], (34, 40, 41), 12)  # the left side of its picture
+            page = near(a[y + h * 15 // 4:y + h * 6, x + 1:x + max(3, w // 10)], (109, 234, 255), 14)  # and the yellow page below
+            if bar.size and dark.size and page.size and bar.mean() > 0.4 and dark.mean() > 0.7 and page.mean() > 0.8:
+                return int(x + w // 2), int(y + h // 2)
+        return None
+
     def grid_view(self):
         """The inventory's Grid View box: (ticked, x, y), or None when it is not showing."""
         if not self.ocr:
