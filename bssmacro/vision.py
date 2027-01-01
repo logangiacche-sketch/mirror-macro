@@ -29,6 +29,7 @@ def _load(name):
 
 HUD = _load("hud_icons.json")
 BUFF = _load("buff_icons.json")
+CELLS = np.load(ASSETS / "hive_cells.npz")["cells"].astype(np.float32)  # the edges of the cells of a hive, seen from its pad with the camera furthest away, in a picture 540 high
 STATUS = dict(np.load(ASSETS / "status_icons.npz"))  # icons of the buff bar at half size, without their numbers
 CARDS = _load("memory_cards.json")  # "Item|n": a small piece of its Memory Match card
 DIGITS = dict(np.load(ASSETS / "digits.npz"))  # the characters of the amounts in the inventory
@@ -300,11 +301,17 @@ class Digits:
 
 
 # --- the game screen -------------------------------------------------------
-def world_still(a, b):
-    """Whether two grey pictures show the same view. Bees and numbers may move. False when there is too little to go by."""
+LIST = 330  # pixels from the left edge that the open inventory list covers
+
+
+def world_still(a, b, right=1.0, left=0.0):
+    """Whether two grey pictures show the same view. Bees and numbers may move. False when there is too little to go by.
+    left, right: where the inventory list ends and where the chat and the event panels begin. They never move, and in a dark
+    or foggy place they would be all there is to see."""
     spots = np.full(a.shape, 255, np.uint8)
     h, w = a.shape
     spots[:, round(w * 0.36):round(w * 0.64)] = 0  # the player and the backpack are always in the same place
+    spots[:, round(w * right):] = spots[:, :round(w * min(0.25, max(0.0, left)))] = 0
     p = cv2.goodFeaturesToTrack(a, 120, 0.01, 8, mask=spots)
     if p is None or len(p) < 30:
         return False
@@ -448,17 +455,19 @@ class Screen:
         _, h = self.size()
         return find(self.g.grab(5, h - 54, 50, 50), HUD["shiftlock"], 14) is not None
 
-    def hive_score(self, area=None):
-        """How squarely we face a honeycomb: its gold outlines should fill both halves of the view."""
-        if area is None:
-            w, h = self.size()
-            area = self.g.grab(w * 0.33, h * 0.05, w * 0.34, h * 0.37)
-            area = cv2.resize(area, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
-        hsv = cv2.cvtColor(area, cv2.COLOR_BGR2HSV)
-        gold = ((hsv[:, :, 0] > 14) & (hsv[:, :, 0] < 32) & (hsv[:, :, 1] > 150) & (hsv[:, :, 2] > 110)).astype(np.uint8)
-        line = cv2.morphologyEx(gold, cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8)) > 0
-        half = line.shape[1] // 2
-        return float(min(line[:, :half].mean(), line[:, half:].mean()))
+    def faces_hive(self):
+        """Whether the camera looks straight at a hive, from its pad or beside it, and zoomed out. It goes by the edges of the cells,
+        which also show through a balloon that hangs in front of them, and not by their colour."""
+        w, h = self.size()
+        high, wide = CELLS.shape
+        k = h / 540
+        x = int(min(wide / 2 + 80, w / k / 2 - 1) * k)
+        a = self.g.grab(w // 2 - x, int(h * 0.095 - 6 * k), 2 * x, int((high + 12) * k))
+        a = cv2.GaussianBlur(cv2.resize(a, (round(2 * x / k), high + 12), interpolation=cv2.INTER_AREA).astype(np.float32), (0, 0), 0.8)
+        edge = np.max([np.hypot(cv2.Sobel(c, cv2.CV_32F, 1, 0), cv2.Sobel(c, cv2.CV_32F, 0, 1)) for c in cv2.split(a)], axis=0)
+        edge /= cv2.GaussianBlur(edge, (0, 0), 9) + 12
+        low = int(high * 0.52)  # a small hive only has the lower cells
+        return max(float(cv2.matchTemplate(edge[y:], CELLS[y:], cv2.TM_CCOEFF_NORMED).max()) for y in (0, low)) > 0.35
 
     def stuck(self):
         """A test for "the player walks but does not get any further": the world stands still in the picture for a second."""
@@ -472,7 +481,9 @@ class Screen:
             a = self.g.grab(round(w * 0.15), round(h * 0.14), round(w * 0.7), round(h * 0.6))
             a = cv2.cvtColor(cv2.resize(a, (640, round(640 * a.shape[0] / a.shape[1])), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
             old, state["old"], state["at"] = state["old"], a, now
-            state["still"] = state["still"] + 1 if old is not None and world_still(old, a) else 0
+            if old is not None and np.abs(old.astype(np.int16) - a).mean() < 0.02:  # exactly the same picture: the game itself stood still
+                return False
+            state["still"] = state["still"] + 1 if old is not None and world_still(old, a, 0.84, (LIST / w - 0.15) / 0.7) else 0
             return state["still"] >= 4
         return test
 
@@ -495,7 +506,7 @@ class Screen:
                 state["old"], state["still"] = a, 0
                 return False
             state["old"] = a
-            state["still"] = state["still"] + 1 if old is not None and world_still(old, a) else 0
+            state["still"] = state["still"] + 1 if old is not None and world_still(old, a, 0.8, (LIST / w - 0.1) / 0.8) else 0
             return state["still"] >= 3
         return test
 
@@ -508,11 +519,19 @@ class Screen:
 
     def on_field(self, frame=None):
         """True when there is flower field around the player's feet. Works at night too."""
+        leaves, tinted = self.leaves(frame)
+        return leaves > 0.16 or leaves > 0.07 and tinted > 0.3
+
+    def leaves(self, frame=None):
+        """How much of the ground in front of the player has the green of a flower field, and how much is green at all."""
         f = self.g.grab() if frame is None else frame
         h, w = f.shape[:2]
         a = cv2.resize(f[int(h * 0.5):int(h * 0.78), int(w * 0.25):int(w * 0.75)], (320, 100), interpolation=cv2.INTER_AREA)
         hsv = cv2.cvtColor(a, cv2.COLOR_BGR2HSV)
-        return float(((hsv[:, :, 0] > 42) & (hsv[:, :, 0] < 82) & (hsv[:, :, 1] > 85) & (hsv[:, :, 2] > 30)).mean()) > 0.16
+        hue, sat, lit = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2] > 30
+        leaves = float(((hue > 42) & (hue < 82) & (sat > 85) & lit).mean())
+        tinted = float(((hue > 35) & (hue < 100) & (sat > 50) & lit).mean())  # goo and bubbles of other players colour the field
+        return leaves, tinted
 
     def forget_haste(self):
         """After a respawn the icons of the buff bar stand in other places."""

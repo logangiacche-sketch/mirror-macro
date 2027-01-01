@@ -31,6 +31,19 @@ VK = {**{f"F{n}": 0x6F + n for n in range(1, 13)}, **{c: ord(c) for c in "ABCDEF
       "Insert": 0x2D, "Delete": 0x2E, "Home": 0x24, "End": 0x23, "PageUp": 0x21, "PageDown": 0x22, "Pause": 0x13}
 
 
+def keep_time(on):
+    """While the macro runs its keys have to come at the right moment. Windows slows programs behind the game down to save power,
+    and other programs may take the processor, so ask for a little more than normal."""
+    k32.GetCurrentProcess.restype = ctypes.c_void_p
+    me = ctypes.c_void_p(k32.GetCurrentProcess())
+    k32.SetPriorityClass(me, 0x8000 if on else 0x20)  # above normal, normal
+    try:
+        state = (w.ULONG * 3)(1, 5 if on else 0, 0)  # version; which of full speed and exact timers we decide; both "do not save"
+        k32.SetProcessInformation(me, 4, ctypes.byref(state), ctypes.sizeof(state))
+    except AttributeError:
+        pass  # Windows 7
+
+
 class NotReady(RuntimeError):
     """Roblox is missing, minimised or cannot be brought to the front."""
 
@@ -132,6 +145,15 @@ class Roblox:
     def focused(self):
         h = self.hwnd()
         return bool(h) and u32.GetForegroundWindow() == h
+
+    @staticmethod
+    def idle():
+        """Seconds since the mouse or a key was last used, by you or by the macro."""
+        class Last(ctypes.Structure):
+            _fields_ = [("size", ctypes.c_uint), ("at", ctypes.c_uint)]
+        last = Last(8, 0)
+        u32.GetLastInputInfo(ctypes.byref(last))
+        return ((ctypes.windll.kernel32.GetTickCount() - last.at) & 0xFFFFFFFF) / 1000
 
     def activate(self):
         h = self.hwnd()

@@ -65,6 +65,8 @@ Send them the link to the newest release on GitHub, or `Mirror-Macro.exe` from i
 
 **Duped tokens** have a black and white ring and float 14 studs above the ground. Mirror stands right below them for about a second, and may use the entire field for them. The round yellow icon above your own head looks a little like one and is ignored.
 
+**Finding the way from your hive:** after every reset Mirror looks for your honeycomb, turns the camera to it when it faces the wrong way, and measures your hive slot until it gets the same one twice. When the red cannon is not where it should be, it walks on to the cannon and measures the slot again.
+
 **Missed pads:** when the button of a machine, bear or planter does not show up, or it does not land in the field, Mirror resets and goes again, by cannon and on foot in turn. It does so up to 5 times, which you can change in Settings, Advanced. Then the job waits 10 minutes.
 
 **Quests:** Mirror looks in the quest log while it is still in the field, about when the line should be full, and leaves as soon as the field has nothing more to give. A bug that a quest asks for is fought in a field the quest also wants pollen from when there is one, and Mirror stays there to gather. When several quests are on, it prefers a field that helps more than one of them. A quest is only handed in when every line of it was seen and is complete.
@@ -160,6 +162,17 @@ The model only learns from things it sees in the same place in several pictures.
 
 Paste a webhook link on Reports, Discord, and updates are on. The live feed is one message whose picture changes about once a second. Discord does not let webhooks send video and slows them down when it is busy. The feed moves itself below newer messages. It shows your whole screen to everyone in that channel.
 
+### Control it from Discord
+
+A webhook can only post, so for buttons you make a bot of your own, once:
+
+1. Turn on Discord bot on Reports, Discord, and press Open the Discord page.
+2. Press New Application, then on the Bot page Reset Token, and copy the token.
+3. Paste it in Mirror. The bot comes online. Press Add it to a server and pick a server of your own.
+4. Type `/mirror` there.
+
+The panel starts, pauses and stops the macro, shows a picture of the game, rejoins Roblox, and changes jobs, fields, collecting, bug runs, bosses, the blender queue and the most used numbers. Start also opens Roblox when it is closed. Only you, the owner of the bot, can use it, plus the Discord user IDs you add. The bot cannot read messages and asks for no rights in the server. Mirror has to be open on the computer. Use a bot for one computer only. Anyone with the token can act as your bot, so keep it private. If it gets out, press Reset Token again.
+
 ## Items
 
 While your bees make honey at the hive, Mirror looks through your inventory one page at a time and compares it with what you had at Start. Reports, Overview shows what you gained and used, and so do the Discord reports. It never leaves a field for this. It opens the inventory once about every 20 minutes and reads the whole list in one go, which can take up to half a minute longer than making the honey. The game window has to be at least 1060 wide. Planters are not counted. Switch it off with Track my items.
@@ -167,6 +180,15 @@ While your bees make honey at the hive, Mirror looks through your inventory one 
 ## Getting back in
 
 When you are disconnected, Roblox closes or freezes, or the game moves you to another server, Mirror joins again, claims a free hive and carries on. To notice a move it reads the log files that Roblox keeps on your computer. After 10 tries it waits 5 minutes and starts over, until you are back.
+
+When your hive is not found 5 times in a row, Mirror closes Roblox, joins again and claims a free hive. You can change the number in Settings, Reconnect.
+
+Recover by itself, in the same place, keeps one problem from ending the night:
+
+- An unexpected error only skips that job for 10 minutes. After 3 in ten minutes Roblox is started again, and after 12 in an hour Mirror stops.
+- A short job, such as a dispenser or a bug run, that takes over 15 minutes is broken off.
+- When 5 jobs in a row fail, or no honey comes in for 30 minutes, Roblox is started again, at most twice an hour.
+- When another window is in front, Mirror pauses, and goes on once nobody has used the computer for 2 minutes.
 
 ## If something is off
 
@@ -178,7 +200,7 @@ When you are disconnected, Roblox closes or freezes, or the game moves you to an
 | Stands in the wrong place for duped tokens | Open AI Editor, Tuning, Height of duped tokens. |
 | Quests, planters or chat do nothing | Windows needs an English text recognition language: Settings, Time and language, Language, English, Optional features. |
 
-Settings live in `userdata`. Your webhook and private server link are stored there in plain text, so do not share that folder. Use Settings, Profiles, Copy my settings instead, which leaves them out.
+Settings live in `userdata`. Your webhook, bot token and private server link are stored there in plain text, so do not share that folder. Use Settings, Profiles, Copy my settings instead, which leaves them out.
 
 ## For developers
 

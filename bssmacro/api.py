@@ -13,13 +13,14 @@ import numpy as np
 from . import config
 from . import data as D
 from . import blender, patterns, planters, simulator, tad
+from .bot import TOKEN, Bot
 from .engine import Engine
 from .overlay import Overlay
 from .status import WEBHOOK, Stats, report_image
 from .updater import Updater
 from .win import VK, Hotkeys, NotReady, Roblox
 
-SECRET = (("status", "webhook"), ("reconnect", "private_server"), ("tad", "code"))
+SECRET = (("status", "webhook"), ("status", "bot_token"), ("status", "bot_users"), ("reconnect", "private_server"), ("tad", "code"))
 
 
 class Calls:
@@ -46,17 +47,23 @@ class Api(Calls):
         self._updates = Updater(self._store.home, lambda: self._store.data["general"]["auto_update"])
         self._frame, self._window, self._hot_failed, self._keys = None, None, [], None
         self._overlay = Overlay(self._game, self._engine.live, self._engine.cfg, self._engine.status)
+        self._bot, self._rev = Bot(self), 0  # _rev: goes up when something else than the window changes a setting
         if desktop:
             self._overlay.start()
             self._keys = Hotkeys(self._hotkey)
             self._keys.start()
             self._bind_keys()
             self._engine.tad.apply()
+            self._bot.apply()
 
     # plumbing ----------------------------------------------------------
     def _bind_keys(self):
         if self._keys:
             self._hot_failed = self._keys.update(self._store.data["hotkeys"])
+
+    def changed(self):
+        """A setting was changed from Discord, so the window has to read them again."""
+        self._rev += 1
 
     def _hotkey(self, name):
         try:
@@ -86,7 +93,7 @@ class Api(Calls):
         except Exception:
             r = None
         return dict(**e.status(), now=now, stats=e.stats.public(), roblox=bool(r), size=r[2:] if r else None,
-                    timers=dict(st["timers"]), dupes=st["dupes"], webhook_error=e.hook.error, model_error=e.det.error,
+                    timers=dict(st["timers"]), dupes=st["dupes"], webhook_error=e.hook.error, bot=self._bot.public(), rev=self._rev, model_error=e.det.error,
                     overlay=self._overlay.on, update=self._updates.public(), overlay_error=self._overlay.error, hotkey_failed=self._hot_failed,
                     tad=e.tad.public(), blend=blender.view(st, self._store.data["blender"], now), bonus=planters.bonus_status(self._store.data, st, now), nectar={k: planters.level(st, k, now) for k in D.NECTARS},
                     planters=[dict(p, name=D.PLANTERS[p["planter"]]["name"]) for p in st["planters"]])
@@ -135,6 +142,8 @@ class Api(Calls):
     def do_set(self, path, value):
         if path == "status.webhook" and value and not WEBHOOK.fullmatch(str(value).strip()):
             raise ValueError("That is not a Discord webhook link. It should start with https://discord.com/api/webhooks/")
+        if path == "status.bot_token" and value and not TOKEN.fullmatch(str(value).strip()):
+            raise ValueError("That is not a bot token. It has three parts with dots between them. Copy it from the Bot page of your application.")
         if path.startswith("hotkeys."):
             if value and value not in VK:
                 raise ValueError("Pick a key from F1 to F12, a letter, a number or a navigation key.")
@@ -147,6 +156,8 @@ class Api(Calls):
         v = self._store.set(path, value.strip() if isinstance(value, str) else value)
         if path.startswith("tad."):
             self._engine.tad.apply()
+        if path.startswith("status.bot"):
+            self._bot.apply()
         if path.startswith("hotkeys."):
             self._bind_keys()
             if path.split(".")[1] in self._hot_failed:
@@ -192,10 +203,11 @@ class Api(Calls):
             self._store.use_profile(name, create=action == "create")
             self._bind_keys()
             self._engine.tad.apply()
+            self._bot.apply()
         return self.do_boot()
 
     def do_export(self):
-        """Settings as text, without the webhook or private server link."""
+        """Settings as text, without the webhook, the bot or private server link."""
         c = self._store.get()
         for a, b in SECRET:
             c[a][b] = ""
@@ -211,6 +223,7 @@ class Api(Calls):
                 v[a][b] = self._store.data[a][b]
         self._store.import_data(v)
         self._bind_keys()
+        self._bot.apply()
         return self.do_boot()
 
     def do_timer(self, key, ready):
@@ -282,8 +295,8 @@ class Api(Calls):
             self._window.destroy()
 
     # running ----------------------------------------------------------------
-    def do_start(self):
-        self._engine.start()
+    def do_start(self, join=False):
+        self._engine.start(join=join is True)
 
     def do_pause(self):
         self._engine.pause()
@@ -304,6 +317,13 @@ class Api(Calls):
             raise ValueError("Paste your webhook link first.")
         self._engine.hook.deliver(s["webhook"], "Webhook connected", "Updates from your macro will appear here.", "good", self.sample_report(),
                                   [("Honey per second", "159.86K"), ("Pollen per second", "93.00K"), ("These numbers", "Are only an example")], "logo", "Mirror Macro")
+
+    def do_bot_page(self, which):
+        """Open the page of Discord for making the bot, or for adding it to a server."""
+        link = self._bot.invite() if which == "invite" else "https://discord.com/developers/applications"
+        if not link:
+            raise ValueError("The bot has to be online first.")
+        webbrowser.open(link)
 
     @staticmethod
     def sample_report():

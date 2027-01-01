@@ -48,7 +48,7 @@ def defaults():
         capture=dict(fps=20, frame_check=True, freeze_seconds=30, black_check=True, activate_window=True),
         appearance=dict(theme="dark", accent="mint", on_top=False, motion=True),
         reconnect=dict(enabled=True, private_server="", public_fallback=True, claim_method="detect", max_attempts=10,
-                       delay=5, daily=False, daily_time="04:00"),
+                       delay=5, daily=False, daily_time="04:00", hive_misses=5, recover=True, stall=30),
         gather=dict(enabled=True, use_dipper=True, inactive_honey_timeout=30, full_bag_timeout=10,
                     sprinkler="Basic Sprinkler", sprinkler_spacing=4.5, balloon=True, balloon_mode="smart",
                     balloon_min_minutes=15, balloon_max_minutes=60, balloon_min_backpack=0, balloon_max_backpack=100, balloon_wait=6,
@@ -82,7 +82,7 @@ def defaults():
                       smoking_planters={k: False for k in D.PLANTERS}, avoid_degraded=True, loot=True,
                       gather_in_field=False, glitter_slot=0,
                       loot_schedule=False, bonus={k: dict(on=k in FIRST_BONUS, days=w["days"], first=False) for k, w in D.BONUS_WAYS.items()}, slots=[[], [], []]),
-        status=dict(webhook="", live_feed=False, items=True),
+        status=dict(webhook="", live_feed=False, items=True, bot=False, bot_token="", bot_users=""),
         priorities=["planters", "polar", "bucko", "riley", "corrupt", "boosters", "beesmas", "machines", "memory", "bosses", "bugs", "blender", "gather"],
     )
 
@@ -91,7 +91,7 @@ def defaults():
 LIMITS = {
     r"general\.move_speed": (10, 80), r"general\.hive_slot": (1, 6), r"general\.hive_bees": (1, 50),
     r"general\.key_delay": (0, 200), r"general\.reset_delay": (100, 3000), r"general\.max_task_retries": (1, 10), r"general\.pad_retries": (0, 20), r"general\.monster_respawn": (0, 60),
-    r"capture\.fps": (10, 30), r"capture\.freeze_seconds": (10, 300), r"reconnect\.max_attempts": (1, 50),
+    r"capture\.fps": (10, 30), r"capture\.freeze_seconds": (10, 300), r"reconnect\.max_attempts": (1, 50), r"reconnect\.hive_misses": (3, 10), r"reconnect\.stall": (0, 240),
     r"reconnect\.delay": (0, 600), r".*\.length": (4, 120), r".*\.width": (4, 120), r".*\.reps": (1, 10),
     r".*\.loot_seconds": (10, 180), r"machines\.printer\.left": (0, 999), r"machines\.stack\.tickets": (0, 100000), r"machines\.stack\.every": (15, 1440), r"machines\.condenser\.keep": (0, 12), r".*\.amulet_minutes": (1, 720), r"bugs\..*\.minutes": (1, 1440), r"corrupt\.minutes": (1, 60), r"corrupt\.stay": (1, 30), r".*\.minutes": (1, 240),
     r".*\.gather_minutes": (1, 240), r".*\.minute": (0, 240), r".*\.every": (1, 86400), r".*\.backpack": (5, 100),

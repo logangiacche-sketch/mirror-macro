@@ -29,6 +29,7 @@ async function poll() {
     const s = await api("status"), was = S.status;
     S.status = s; bar(s);
     if (!was || was.paused !== s.paused || was.running !== s.running) labels();
+    if (was && was.rev !== s.rev && !document.activeElement?.matches("input, textarea")) { take(await api("boot")); draw(); } else if (was) s.rev = was.rev;
     for (const f of S.live) f(s);
   } catch (e) { $("task").textContent = "Not connected"; $("detail").textContent = "The macro stopped responding. Close and reopen it."; }
   setTimeout(poll, 1000);

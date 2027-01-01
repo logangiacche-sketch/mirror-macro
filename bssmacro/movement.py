@@ -60,6 +60,8 @@ class Walker:
         self.learn_slot = None  # called with the hive slot, when the next trip should find out which one is ours
         self.use_tool = lambda: game.mouse(True)  # holds the mouse down, which uses the tool
         self.early = None  # how many tiles before its end the next trip stops, with the camera turned for a fight
+        self.late = 0.0  # seconds a route is behind, which the next wait makes up for
+        self.short = False  # the last hop to the cannon did not work at once: the hive slot may be wrong
         self.at_pad = None  # called while standing at the red cannon, before it is fired
         self.pace = 1.0  # how much further it really gets than the icons say, learned from the edges of the field
         self.fence = None  # (middle x, middle y, half width, half depth) in tiles: no step goes past it. None while travelling
@@ -394,7 +396,8 @@ class Walker:
         for op in ops:
             self.check()
             self.wait_if_paused()
-            kind = op[0]
+            kind, late = op[0], self.late
+            self.late = 0.0
             if kind == "walk":
                 self.leg(self.value(op[1]), op[2])
             elif kind == "dist":
@@ -403,12 +406,20 @@ class Walker:
                 pass  # never send a trade request
             elif kind == "down":
                 self.g.down(op[1])
+                self.late = late
             elif kind == "up":
                 self.g.up(op[1])
+                self.late = late
             elif kind == "press":
+                t0 = self.clock()
                 self.press(op[1], op[2])
-            elif kind == "sleep":
-                self.rest(op[1] / 1000)
+                over = self.clock() - t0 - op[2] * (0.06 + g["key_delay"] / 1000)
+                self.late = min(0.5, late + (over if over > 0.04 else 0.0))
+            elif kind == "sleep":  # a flight still ends in the same spot when the computer was busy for a moment
+                end = self.clock() + op[1] / 1000 - late
+                self.rest(max(0.0, op[1] / 1000 - late))
+                over = self.clock() - end
+                self.late = min(0.5, over) if over > 0.04 else 0.0
             elif kind == "leap":  # off a high edge, with the glider when there is one
                 self.press("jump", 1)
                 if g["glider"]:
@@ -456,7 +467,7 @@ class Walker:
 
     def _ramp_and_slot(self):
         """Walk right until the wall next to the cannon. How far that was tells which hive we came from."""
-        learn, self.learn_slot = self.learn_slot, None
+        learn = self.learn_slot
         test, seen = self.s.stuck(), []
 
         def stop():
@@ -475,15 +486,53 @@ class Walker:
         finally:
             self.g.up("right")
         end = next((x for t, x in reversed(seen) if t < seen[-1][0] - 1.25), self.x) if hit else self.x  # it stood there for a second
-        learn(max(1, min(6, round((end - x0 + 4.5) / 9.2))))
+        slot = (end - x0 + 4.5) / 9.2
+        if hit and 0.6 < slot < 6.4:  # anything else was no walk along the hives
+            self.learn_slot = None
+            learn(round(slot))
 
     def uses_cannon(self, kind, name, method=None):
         return self.method(method) == "cannon" and "'cannon']" in str(ROUTES.get(kind, {}).get(route_name(name)))
 
     def to_cannon(self):
-        """From the ramp, hop across to the red cannon and stop on its pad."""
+        """From the ramp, hop across to the red cannon and stop on its pad. When that does not work the walk was too short, so it
+        goes on to the block the cannon stands on and hops again."""
+        self.short = False
+        for n in range(3):
+            if n:
+                self.walk(1.7, ["back"])  # the hop also goes a step forward, and there the sides of the hives are in the way
+                self.g.down("right")
+                try:
+                    stuck = self.s.stuck()
+                    self.dist(60, lambda: self.on_cannon() or stuck())
+                finally:
+                    self.g.up("right")
+                if self.on_cannon() and self.settle_on(self.on_cannon, "left"):  # it was on the block already
+                    if self.at_pad:
+                        self.at_pad()
+                    return
+            if self.hop_to_cannon(4.0 if n < 2 else 6.0):
+                return
+        raise Halt("Could not find the red cannon")
+
+    def on_cannon(self):
+        return self.s.prompt() == "red_cannon"
+
+    def settle_on(self, there, back):
+        """A prompt was seen in passing. Step back until it stays. The game may show it late, so the next rounds wait longer."""
+        ahead = "left" if back == "right" else "right"
+        for wait, steps, key in ((0.2, 5, back), (0.6, 6, ahead), (0.6, 8, back)):
+            for _ in range(steps):
+                self.rest(wait)
+                if there():
+                    self.rest(0.35)  # it may also go away late
+                    if there():
+                        return True
+                self.walk(1.5, [key])
+        return False
+
+    def hop_to_cannon(self, seconds):
         self.shift_lock(False)
-        on_pad = lambda: self.s.prompt() == "red_cannon"
         self.g.down("right")
         try:
             self.g.down("jump")
@@ -492,20 +541,21 @@ class Walker:
             self.dist(2)
             self.walk(1.5, ["forward"])
             t0, found = self.clock(), False
-            while self.clock() - t0 < 10 and not found:
+            again = t0 + 1.0
+            while self.clock() - t0 < seconds and not found:
                 self.check()
                 self.wait_if_paused()
-                found = on_pad()
+                found = self.on_cannon()
+                if not found and self.clock() > again:  # against the block, or on it against the side of the cannon: a jump gets over both
+                    self.g.press("jump", 1, 0.1, 0.0)
+                    again, self.short = self.clock() + 0.9, True
         finally:
             self.g.up("right")
-        for _ in range(9 if found else 0):  # we may have overshot: step back until the prompt stays
-            self.rest(0.2)
-            if on_pad():
-                if self.at_pad:
-                    self.at_pad()
-                return
-            self.walk(1.5, ["left"])
-        raise Halt("Could not find the red cannon")
+        if not found or not self.settle_on(self.on_cannon, "left"):
+            return False
+        if self.at_pad:
+            self.at_pad()
+        return True
 
     def route(self, kind, name, method=None):
         ops = ROUTES.get(kind, {}).get(route_name(name))

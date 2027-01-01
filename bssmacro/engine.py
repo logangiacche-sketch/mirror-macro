@@ -25,7 +25,7 @@ from .overlay import Live
 from .status import Stats, Webhook, blended, clock, human, rate_image, report_image, signed
 from .gamelog import GameLog
 from .vision import CARDS, HUD, Ocr, Screen, find, find_word, match, near, quest_cards, same_page
-from .win import NotReady
+from .win import NotReady, keep_time
 
 FIELD_WORDS = sorted(D.FIELDS, key=len, reverse=True)
 # from the middle of the spawn area to each hive slot
@@ -35,7 +35,10 @@ SLOT_MOVES = {1: [(4, ["right"]), (20, ["right", "forward"])], 2: [(13, ["forwar
               6: [(12, ["left", "forward"]), (13, ["left"]), (10, ["left", "forward"])]}
 
 
-MOVED, NO_HIVE = "The game moved you to another server", "Your hive is gone"  # still in the game: a hive can be claimed right there
+MOVED = "The game moved you to another server"  # still in the game: a hive can be claimed right there
+NO_HIVE = "Your hive could not be found"  # too often in a row: only a fresh start of the game helps
+LONG_JOBS = "gather", "corrupt", "blender", "boss", *D.QUESTS  # these may take as long as they need
+JOB_LIMIT = 15 * 60  # seconds for any other job
 HIVE_EDGE = 7.5  # tiles to add: half a prompt's reach, plus the gap between slot 1 and the cannon's platform
 
 
@@ -106,6 +109,7 @@ class ChatWatch:
 class Engine:
     def __init__(self, store, game):
         self.store, self.g = store, game
+        self.hive_ok = None  # whether our honeycomb can be recognised at all. None: not tried yet
         self.hive_seen = False  # whether the honeycomb was recognised after the last reset
         self.grounded = set()  # machines already warned about in this run: only a glider gets there
         self.cfg = lambda: store.data
@@ -115,7 +119,12 @@ class Engine:
         self.w.use_tool = self.use_tool
         self.up_at = -1e9  # when the player last woke up at the hive
         self.deaths = 0  # in a row, in the field it is gathering in
-        self.missed = set()  # fields whose way home did not end at the hive
+        self.no_hive = 0  # how often in a row the hive was not found
+        self.failed, self.oopses, self.fresh_at = 0, [], -1e9  # jobs in a row that failed; when something unexpected went wrong; the last fresh start because of that
+        self.deadline = None  # when the current job has taken too long, in running time
+        self.honey_was, self.honey_at = None, 0.0  # the honey as it was read last, and when it last changed
+        self.lost_at = -1e9  # when the game was last behind another window
+        self.missed = {}  # field: how often in a row its way home did not end at the hive
         self.live, self.stats, self.hook = Live(self.camera), Stats(), Webhook(self.cfg)
         self.det = Detector(self.cfg, store.home / "studio" / "samples", store.home / "model" / "token_detector.onnx")
         self.ai = Gatherer(game, self.w, self.det, self.cfg, self.live, self._token, self.ocr)
@@ -132,6 +141,7 @@ class Engine:
         self.gather_index, self.slot_used = 0, {}
         self.on_land = None  # called right where a trip ends, instead of a moment of rest
         self.landed_by = ""  # the last trip to a field: its name and how
+        self.slot_read = None  # the hive slot as it was measured last
         self.slow_slot = self.slot_new = False  # measure the hive slot the careful way; it was measured on this trip
         self.place, self.hive_known = None, None  # field we stand in; game window whose hive we checked
         self.log, self.joined, self.alone = GameLog().poll(), 0, False  # servers joined when the hive was last claimed; a single test is running
@@ -165,8 +175,8 @@ class Engine:
     def paused(self):
         return self.w.pause.is_set()
 
-    def start(self, only=None):
-        """Start the macro, or a single job when only is a callable."""
+    def start(self, only=None, join=False):
+        """Start the macro, or a single job when only is a callable. join: open the game first when it is closed."""
         if self.running:
             if self.paused:
                 self.pause()
@@ -176,11 +186,13 @@ class Engine:
         self.error, self.trouble, self.skip = "", "", {}
         self.recovering, self.gave_up, self.at_hive, self.quests, self.slow = False, False, False, {}, 1.0
         self.grounded, self.alone = set(), only is not None
+        self.no_hive, self.failed, self.oopses, self.fresh_at, self.deadline = 0, 0, [], -1e9, None
+        self.honey_was, self.honey_at, self.lost_at, self.missed = None, self.now(), -1e9, {}
         self.g.activate_ok = self.cfg()["capture"]["activate_window"]
         self.stats.reset()
         self.items.reset()
         self.hook.begin()
-        self.thread = threading.Thread(target=self._run, args=(only,), daemon=True, name="engine")
+        self.thread = threading.Thread(target=self._run, args=(only, join), daemon=True, name="engine")
         self.thread.start()
 
     def pause(self):
@@ -210,6 +222,9 @@ class Engine:
             raise Stopped()
         if self.trouble and not self.recovering:
             raise NotReady(self.trouble)
+        if self.deadline and self.tick() > self.deadline:
+            self.deadline, self.at_hive = None, False
+            raise Missed("It took far too long, so something must have gone wrong")
         if self.may_leave and self.hurry():
             self.may_leave = False
             raise Interrupted(f"{self.corrupt['field']} is corrupted")
@@ -285,22 +300,27 @@ class Engine:
         finally:
             self.hook.end_feed()
 
-    def _run(self, only):
+    def _run(self, only, join=False):
+        keep_time(True)
         try:
             self.set_task("Starting", "Finding Roblox")
-            self.g.activate()
-            self.w.rest(0.3)
-            for _ in range(20):  # the label can be hidden for a moment by effects or a menu
+            join = join and not only and not self.g.hwnd() and self.cfg()["reconnect"]["enabled"]
+            if not join:
+                self.g.activate()
+                self.w.rest(0.3)
+            for _ in range(0 if join else 20):  # the label can be hidden for a moment by effects or a menu
                 seen = self.s.calibrate()
                 if seen:
                     break
                 self.w.rest(0.15)
-            if not seen:
+            if not join and not seen:
                 self.say("warn", "Top bar not recognised", "Close any open menu and make sure you are inside Bee Swarm Simulator. Trying the usual position for now.")
             self.watcher = threading.Thread(target=self._watch, daemon=True, name="watcher")
             self.watcher.start()
             threading.Thread(target=self._feed, daemon=True, name="feed").start()
             try:
+                if join:
+                    raise NotReady("Roblox was closed")
                 if only != self.preview:
                     self.ensure_hive()
                 else:
@@ -325,6 +345,10 @@ class Engine:
                         self.trouble = "Roblox closed"
                     if self.gave_up or not self.trouble:  # otherwise the next round reconnects
                         raise
+                except Stopped:
+                    raise
+                except Exception as e:
+                    self.oops("Choosing the next job", e)
         except Stopped:
             self.say("info", "Macro stopped", hook=True)
         except NotReady as e:
@@ -335,6 +359,7 @@ class Engine:
             traceback.print_exc()
             self.say("error", "The macro hit a problem and stopped", self.error, hook=True, shot=True)
         finally:
+            keep_time(False)
             self.stop_flag.set()
             self.tad.tell("off")
             self.g.release_all()
@@ -358,17 +383,68 @@ class Engine:
             finally:
                 self.recovering = False
 
+    def can_recover(self):
+        """Whether it may start the game again by itself when something keeps going wrong."""
+        r = self.cfg()["reconnect"]
+        return r["enabled"] and r["recover"] and not self.alone and not self.recovering
+
+    def fresh_start(self, why):
+        """Have the next round close Roblox, join again and claim a hive. Not more than twice an hour: then it is something a new start does not solve."""
+        if self.can_recover() and not self.trouble and self.now() - self.fresh_at > 1800:
+            self.fresh_at, self.failed = self.now(), 0
+            self.trouble = why
+
+    def rejoin(self):
+        """You want a fresh start of the game."""
+        if not self.running or self.alone:
+            raise ValueError("The macro is not running.")
+        if not self.cfg()["reconnect"]["enabled"]:
+            raise ValueError("Rejoining is turned off in Settings, Reconnect.")
+        if not self.recovering:
+            self.trouble = "You asked for a fresh start"
+            self.w.pause.clear()
+
+    def hive_missed(self):
+        """The hive was not found, once more. After a few times in a row the game is started again."""
+        self.no_hive += 1
+        r = self.cfg()["reconnect"]
+        if self.no_hive >= r["hive_misses"] and r["enabled"] and not self.recovering and not self.alone:
+            self.no_hive, self.trouble = 0, NO_HIVE  # no job can do anything without it
+            raise NotReady(NO_HIVE)
+
+    def oops(self, what, e):
+        """Something nobody thought of went wrong in a job. That should not end a whole night: go on with the other jobs."""
+        now = self.now()
+        self.oopses = [t for t in self.oopses if now - t < 3600] + [now]
+        if not self.cfg()["reconnect"]["recover"] or self.alone or len(self.oopses) > 12:
+            raise e
+        traceback.print_exc()
+        self.g.release_all()
+        self.stats.add("errors")
+        self.at_hive = False
+        self.say("error", f"{what} hit a problem", f"{type(e).__name__}: {e}. Carrying on with other jobs", hook=True, shot=True)
+        if sum(now - t < 600 for t in self.oopses) >= 3:
+            self.fresh_start("Problems kept coming back")
+        self.w.rest(2)
+
     def lost_game(self, e):
-        """The game window could not be used. When it is only behind another one, wait until you go on. Otherwise the next round joins again."""
+        """The game window could not be used. When it is only behind another one, wait until you go on, or until nobody uses the
+        computer. Otherwise the next round joins again."""
         self.g.release_all()
         self.at_hive = False
         if not self.trouble and self.g.hwnd():
             # the game is fine, we just lost focus: never restart it for that
             self.w.pause.set()
-            self.say("warn", "Paused", f"{e} Press the pause key to carry on.", hook=True)
+            alone = self.cfg()["reconnect"]["recover"] and self.g.activate_ok
+            self.say("warn", "Paused", f"{e} Press the pause key to carry on." + (" It also goes on by itself when nobody uses the computer for 2 minutes." if alone else ""),
+                     hook=self.now() - self.lost_at > 900)
+            self.lost_at = self.now()
             while self.paused:
                 self._check()
                 time.sleep(0.1)
+                if alone and self.now() - self.lost_at > 120 and self.g.idle() > 120:
+                    self.w.pause.clear()
+                    self.say("info", "Going on", "Nobody used the computer for 2 minutes")
             return
         self.trouble = self.trouble or str(e)
 
@@ -387,10 +463,12 @@ class Engine:
             try:
                 self.set_task(label, f"Attempt {n}" if n > 1 else "")
                 self.may_leave = key not in jobs_to_finish and key not in D.QUESTS and key not in D.MEMORY and not self.for_blender
+                self.deadline = None if key.split(":")[0] in LONG_JOBS or self.for_blender else self.tick() + JOB_LIMIT
                 try:
                     fn()
                 finally:
-                    self.may_leave = False
+                    self.may_leave, self.deadline = False, None
+                self.failed = 0
                 return
             except Interrupted as e:
                 self.say("info", f"{label} ended early", str(e))
@@ -408,7 +486,15 @@ class Engine:
             except NotReady as e:
                 self.lost_game(e)
                 return
+            except Stopped:
+                raise
+            except Exception as e:
+                self.oops(label, e)
+                break
         self.skip[key] = self.now() + 600  # leave it alone for a while so other jobs still run
+        self.failed += 1
+        if self.failed >= 5:
+            self.fresh_start("5 jobs in a row failed")
 
     # deciding ---------------------------------------------------------------
     def ready(self, key, seconds):
@@ -583,34 +669,40 @@ class Engine:
 
     # hive -------------------------------------------------------------------
     def face_hive(self):
-        """Look at the honeycomb. The game normally turns the camera there itself, but now and then late, or not at all.
-        Facing the other way every trip would start in the wrong direction, so this looks again until the view is right and stays."""
-        good = lambda: self.s.hive_score() >= 0.09
-        for _ in range(3):
+        """Look at the honeycomb, with the camera zoomed out. The game normally turns the camera there itself, but now and then late,
+        or not at all. Facing the other way every trip would start in the wrong direction, so this looks again until the view is right
+        and stays. When no side looks like a hive the camera stays as the game left it: turning to a guess is worse."""
+        def sure():
+            if self.s.faces_hive():
+                self.w.rest(0.2)
+                return self.s.faces_hive()
+        for turns in ((4, 2, 4, -2), (1, 2, 2, 2, 1)):  # mostly it looks exactly the other way. The second time also from the corners, in case somebody moved the camera
             t0 = self.tick()
-            while self.tick() - t0 < 0.8:
-                if good():
-                    self.w.rest(0.25)
-                    if good():
-                        self.hive_seen = True
-                        return
+            while self.tick() - t0 < 1.0:
+                if sure():
+                    self.hive_seen = self.hive_ok = True
+                    return
                 self.w.rest(0.1)
-            views = []
-            for _ in range(4):
-                views.append(self.s.hive_score())
-                self.w.press("cam_right", 2)
-                self.w.rest(0.3)
-            self.w.turn({0: 0, 1: 2, 2: 4, 3: -2}[views.index(max(views))])
-            self.w.rest(0.3)
-            if max(views) < 0.09:  # a hive that is hard to see: the best of the four has to do
-                self.hive_seen = False
-                return
+            for i, n in enumerate(turns):
+                self.w.turn(n)
+                if not i:  # when the camera was inside the honeycomb, zooming out did nothing there
+                    self.w.press("zoom_out", 14)
+                self.w.rest(0.35)
+                if sure():
+                    self.hive_seen = self.hive_ok = True
+                    return
+            if not self.hive_ok:  # it was never recognised, so there is no use in looking longer
+                break
+        if self.hive_ok is None:
+            self.say("info", "Your honeycomb is hard to see", "Going by the direction the game gives")
+            self.hive_ok = False
+        self.hive_seen = False
 
     def check_view(self):
         """Right before leaving the hive: something may have turned the camera since the reset."""
-        if self.hive_seen and self.s.hive_score() < 0.09:
+        if self.hive_seen and not self.s.faces_hive():
             self.w.rest(0.3)
-            if self.s.hive_score() < 0.09:
+            if not self.s.faces_hive():
                 self.face_hive()
 
     def reset(self, tries=6):
@@ -644,15 +736,14 @@ class Engine:
                     raise Halt("Disconnected while resetting")
                 self.slow = min(4.0, self.slow * 1.6)  # and it stays that way until the macro is started again
                 self.say("info", "The reset did not work", "Trying again with more time between the keys")
-                if attempt >= 2 and not self.recovering and not self.alone and self.cfg()["reconnect"]["enabled"]:
-                    self.trouble = NO_HIVE  # no job can do anything without it
-                    raise NotReady(NO_HIVE)
+                self.hive_missed()
                 continue
-            self.up_at = self.tick()
+            self.up_at, self.no_hive = self.tick(), 0
             self.w.rest(0.5)
             self.w.anchor()
+            self.w.press("zoom_out", 14)  # always from the same distance
+            self.w.rest(0.15)
             self.face_hive()
-            self.w.press("zoom_out", 5)
             self.w.anchor()
             self.w.pace = 1.0
             self.at_hive, self.place = True, None
@@ -677,7 +768,7 @@ class Engine:
                 self.slot_found(self.measure_slot() or self.cfg()["general"]["hive_slot"])
                 self.slow_slot = False
             else:  # the first trip starts along the hives anyway, and finds it out on the way
-                self.w.learn_slot = self.slot_found
+                self.slot_read, self.w.learn_slot = None, self.slot_found
         self.hive_known = game
 
     def game(self):
@@ -687,8 +778,10 @@ class Engine:
     def slot_found(self, slot):
         if slot != self.cfg()["general"]["hive_slot"]:
             self.store.set("general.hive_slot", slot)
-        self.say("good", "Found your hive", f"Slot {slot}")
-        self.slot_new = True
+        if self.slot_read != slot:
+            self.say("good", "Found your hive", f"Slot {slot}")
+            self.w.learn_slot = self.slot_found  # measured again on the next trip: only twice the same is sure
+        self.slot_read, self.slot_new = slot, True
 
     def measure_slot(self):
         """Walk right to the cannon's platform, then left until our prompt shows. The distance gives the slot."""
@@ -711,33 +804,34 @@ class Engine:
         """Go back to the hive from a field by walking, gliding or resetting."""
         self.w.fence = None
         self.w.shift_lock(False)
-        if how != "reset" and field not in self.missed:
+        if how != "reset" and self.missed.get(field, 0) < 2:
             try:
                 self.w.look(0, 0)
                 self.w.go_to(*self.w.landed)
                 self.set_detail("Travelling back to the hive")
                 self.w.route("wf", field, "walk" if how == "walk" else "cannon")
                 if self.find_hive():
+                    self.missed.pop(field, None)
+                    self.no_hive = 0
                     return
             except Halt:
                 pass
-            self.missed.add(field)  # a reset takes seconds, a trip that misses most of a minute
-            self.say("info", "Missed the hive", f"Resetting instead, from now on in {field}")
+            self.missed[field] = self.missed.get(field, 0) + 1  # a reset takes seconds, a trip that misses most of a minute
+            self.say("info", "Missed the hive", "Resetting instead" + (f", from now on in {field}" if self.missed[field] > 1 else ""))
+            self.hive_missed()
         self.reset()
 
     def find_hive(self):
         """From the ramp end, slide left until the hive prompt shows, then settle on it."""
         if not self.at_hive_prompt():
-            hit = self.w.walk(60, ["left"], self.at_hive_prompt)
-            if not hit:
+            hit = self.w.walk(76, ["left"], self.at_hive_prompt)  # slot 6, also from the far side of the cannon
+            if not hit and not self.w.walk(34, ["right"], self.at_hive_prompt):  # the prompt may come too late to be seen in passing
                 return False
-        for _ in range(9):
-            self.w.rest(0.2)
-            if self.at_hive_prompt():
-                self.at_hive = True
-                return True
-            self.w.walk(1.5, ["right"])
-        return False
+            self.at_hive = self.w.settle_on(self.at_hive_prompt, "right" if hit else "left")
+            return self.at_hive
+        self.w.rest(0.2)
+        self.at_hive = self.at_hive_prompt() or self.w.settle_on(self.at_hive_prompt, "right")
+        return self.at_hive
 
     def set_detail(self, text):
         self.detail = text
@@ -873,6 +967,8 @@ class Engine:
             if self.slot_new:  # so it may have been measured wrong
                 self.hive_known, self.slow_slot = None, True
             raise
+        if cannon and self.w.short:  # it got there, but only after walking further: measure the slot again on the next trip
+            self.slot_read, self.w.learn_slot = None, self.slot_found
         self.landed_by = f"{name}/{'cannon' if cannon else 'walk'}"
         if kind == "gtf":
             # a boss right in front of the camera hides the whole field, but then its health bar is there
@@ -884,7 +980,19 @@ class Engine:
             if not landed():
                 self.w.rest(0.8)
                 if not landed():
-                    raise Halt(f"Did not land in {name}")
+                    self.w.rest(0.8)
+                    if not landed() and not self.bare_field():
+                        raise Halt(f"Did not land in {name}")
+
+    def bare_field(self):
+        """Other players may have picked the flowers so bare that only bits of green are left. Anywhere else there is next to
+        no such green, so a little of it on most sides will do."""
+        seen = 0
+        for _ in range(4):
+            self.w.press("cam_right", 2)
+            self.w.rest(0.3)
+            seen += self.s.leaves()[0] > 0.03
+        return seen >= 3
 
     # hotbar -------------------------------------------------------------------
     def hotbar(self, moment, elapsed, limit=None, field=None):
@@ -1214,7 +1322,7 @@ class Engine:
         if why == died:
             self.reset()
         else:
-            if slot["return_method"] != "reset" and slot["field"] not in self.missed:
+            if slot["return_method"] != "reset" and self.missed.get(slot["field"], 0) < 2:
                 self.set_detail("Back to the sprinkler")
                 self.w.shift_lock(False)
                 if use_ai:
@@ -2635,7 +2743,7 @@ class Engine:
         while not self.stop_flag.wait(0.5):
             now, c = self.now(), self.cfg()
             if self.paused or self.recovering:
-                still = now
+                still = self.honey_at = now
                 continue
             try:
                 if not self.trouble and self.s.disconnected():
@@ -2656,6 +2764,7 @@ class Engine:
                     v = self.s.honey_total()
                     if v:
                         self.stats.honey_sample(v)
+                    self.no_honey(v, now)
                 if now - last["rate"] > 20:
                     last["rate"] = now
                     self.stats.rate_sample(*self.s.rates())
@@ -2683,6 +2792,15 @@ class Engine:
                     self.detail = str(e)
             except Exception as e:
                 self.stats.write("warn", "Background check failed", f"{type(e).__name__}: {e}")
+
+    def no_honey(self, v, now):
+        """The honey always goes up a little while it gathers. When it stands still for long, the player is stuck somewhere."""
+        limit = self.cfg()["reconnect"]["stall"] * 60
+        if v and v != self.honey_was or self.task in D.BOSSES or self.task == "Waiting":  # a boss can take long, and waiting brings nothing
+            self.honey_was, self.honey_at = v or self.honey_was, now
+        elif limit and self.honey_was and now - self.honey_at > limit:
+            self.honey_at = now
+            self.fresh_start(f"No honey came in for {limit // 60} minutes")
 
     def report(self, kind, title, since=0):
         if not self.cfg()["status"]["webhook"]:
@@ -2725,7 +2843,7 @@ class Engine:
         if not r["enabled"]:
             self.gave_up = True
             raise NotReady(f"{why}. Automatic reconnect is turned off.")
-        t0, n, here = self.now(), 0, why in (MOVED, NO_HIVE)
+        t0, n, here = self.now(), 0, why == MOVED
         while True:  # until it is back, however long that takes
             n += 1
             if n > r["max_attempts"]:
@@ -2748,8 +2866,10 @@ class Engine:
                     self.say("good", "Back at a hive", f"Took {clock(self.now() - t0)}", hook=True)
                     return
                 why_not = "No free hive on this server" if loaded else "The game did not load"
-            except (NotReady, Halt, OSError, cv2.error) as e:
-                why_not = str(e)
+            except Stopped:
+                raise
+            except Exception as e:  # whatever it is: joining again is the way out
+                why_not = str(e) or type(e).__name__
             self.g.release_all()
             self.say("info", "Not back yet", f"{why_not}. Joining again")
 
@@ -2807,10 +2927,11 @@ class Engine:
         if self.can_claim():
             return False
         self.store.set("general.hive_slot", slot)
-        self.hive_known, self.w.learn_slot = (self.g.hwnd(), self.joined), None
+        self.hive_known, self.slot_read, self.w.learn_slot = (self.g.hwnd(), self.joined), None, self.slot_found
+        self.no_hive = 0
         self.say("good", "Claimed a hive", f"Slot {slot}")
         if self.at_hive_prompt():  # we stand on our pad already, facing the honeycomb
-            self.w.press("zoom_out", 5)
+            self.w.press("zoom_out", 14)
             self.w.anchor()
             self.at_hive, self.up_at = True, self.tick()
         else:
